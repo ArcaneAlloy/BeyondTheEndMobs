@@ -7,7 +7,7 @@ plugins {
 }
 
 
-version = '1.11.61'
+version = '1.11.62'
 group = 'fr.shoqapik.btemobs'
 archivesBaseName = 'BeyondTheEndMobs'
 
