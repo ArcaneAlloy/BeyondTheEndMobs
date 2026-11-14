@@ -45,6 +45,8 @@ public class BlacksmithCraftScreen extends BteAbstractCraftScreen<BlacksmithCraf
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        // Con el aviso de encantamientos incompatibles abierto, el clic es solo para él (lo gestiona la clase base)
+        if (this.isConflictDialogOpen()) return super.mouseClicked(mouseX, mouseY, button);
         if (this.noAnimationsCheckbox != null && this.noAnimationsCheckbox.mouseClicked(mouseX, mouseY, button)) {
             return true;
         }
@@ -54,7 +56,7 @@ public class BlacksmithCraftScreen extends BteAbstractCraftScreen<BlacksmithCraf
     @Override
     public void render(PoseStack poseStack, int mouseX, int mouseY, float partialTick) {
         super.render(poseStack, mouseX, mouseY, partialTick);
-        if (this.noAnimationsCheckbox != null && this.noAnimationsCheckbox.visible
+        if (!this.isConflictDialogOpen() && this.noAnimationsCheckbox != null && this.noAnimationsCheckbox.visible
                 && this.noAnimationsCheckbox.isMouseOver(mouseX, mouseY)) {
             this.renderTooltip(poseStack, this.font.split(NO_ANIMATIONS_TOOLTIP, 200), mouseX, mouseY);
         }

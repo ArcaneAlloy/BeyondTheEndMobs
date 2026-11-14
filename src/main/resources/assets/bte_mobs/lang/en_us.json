@@ -739,5 +739,10 @@
   "task.quest.noah_haunted_bell.1": "Deliver 1x Soul Bead",
   "title.quest.oriana_chorus_dust": "Chorus Dust",
   "desc.quest.oriana_chorus_dust": "Endergrades... Have you ever wondered how they can float around the End?\n\nHmmm, yes, it's thanks to the dust inside them, which they get by processing Chorus Fruit.\n\nBring it to me; with this ingredient, Anna will be able to upgrade your armor and craft several artifacts.",
-  "task.quest.oriana_chorus_dust.0": "Deliver 1x Chorus Dust"
+  "task.quest.oriana_chorus_dust.0": "Deliver 1x Chorus Dust",
+  "gui.bte_mobs.builtin_conflict.title": "Incompatible enchantments",
+  "gui.bte_mobs.builtin_conflict.body": "%s and the built-in %s are incompatible. Choose which one the upgraded item keeps:",
+  "gui.bte_mobs.builtin_conflict.note": "The other one will be lost.",
+  "gui.bte_mobs.builtin_conflict.keep_enchanted": "Keep %s (enchanted)",
+  "gui.bte_mobs.builtin_conflict.keep_builtin": "Keep %s (built-in)"
 }

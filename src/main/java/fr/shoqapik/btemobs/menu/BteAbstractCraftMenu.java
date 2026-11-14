@@ -240,7 +240,28 @@ public abstract class BteAbstractCraftMenu extends RecipeBookMenu<BteAbstractCra
     }
 
     public void craftItemClient(Recipe<?> recipe, boolean skipAnimation) {
-        BteMobsMod.sendToServer(new CraftItemPacket(recipe, skipAnimation));
+        craftItemClient(recipe, skipAnimation, fr.shoqapik.btemobs.compat.dungeons.BuiltInConflicts.NO_CHOICE);
+    }
+
+    /** builtInChoice: qué conservar si el resultado trae un encantamiento incorporado incompatible (BuiltInConflicts). */
+    public void craftItemClient(Recipe<?> recipe, boolean skipAnimation, int builtInChoice) {
+        BteMobsMod.sendToServer(new CraftItemPacket(recipe, skipAnimation, builtInChoice));
+    }
+
+    /**
+     * La receta que usará el servidor al craftear (misma regla que craftItemServer): la clicada en el libro si
+     * coincide con las casillas; si no, la de más peso de las que coinciden. Para saber en el cliente qué va a salir.
+     */
+    public Recipe<?> resolveRecipe(net.minecraft.world.level.Level level, Recipe<?> clicked) {
+        if (clicked instanceof BteAbstractRecipe bte && bte.matches(craftSlots, level)) return clicked;
+        List<BteAbstractRecipe> valid = new ArrayList<>();
+        for (RecipeType<? extends BteAbstractRecipe> recipeType : getRecipeTypes()) {
+            for (Object recipe : level.getRecipeManager().getRecipesFor((RecipeType) recipeType, craftSlots, level)) {
+                if (recipe instanceof BteAbstractRecipe bte && bte.matches(craftSlots, level)) valid.add(bte);
+            }
+        }
+        valid.sort((a, b) -> Integer.compare(getRecipeWeight(b), getRecipeWeight(a)));
+        return valid.isEmpty() ? null : valid.get(0);
     }
     private int getRecipeWeight(BteAbstractRecipe recipe) {
         int total = 0;
@@ -258,6 +279,10 @@ public abstract class BteAbstractCraftMenu extends RecipeBookMenu<BteAbstractCra
         return total;
     }
     public void craftItemServer(ServerPlayer serverPlayer, Optional<? extends Recipe<?>> clickedRecipe, boolean skipAnimation) {
+        craftItemServer(serverPlayer, clickedRecipe, skipAnimation, fr.shoqapik.btemobs.compat.dungeons.BuiltInConflicts.NO_CHOICE);
+    }
+
+    public void craftItemServer(ServerPlayer serverPlayer, Optional<? extends Recipe<?>> clickedRecipe, boolean skipAnimation, int builtInChoice) {
         // Usar la receta enviada por el cliente (por ID), pero SOLO si coincide
         // con lo que hay realmente en los craftSlots en este momento. El cliente
         // manda la ultima receta "clickada" en el libro de recetas, que puede
@@ -307,6 +332,10 @@ public abstract class BteAbstractCraftMenu extends RecipeBookMenu<BteAbstractCra
             // No validamos hasItems(inventario) aqui: handlePlacement ya movio
             // los ingredientes a craftSlots antes de que llegara este packet.
             ItemStack crafted = assembleResult(recipe);
+            // Mejora con un encantamiento incompatible con uno incorporado del resultado (Dungeons Gear): se aplica
+            // lo que eligió el jugador; sin elección no se craftea (el cliente pregunta antes de enviar).
+            crafted = fr.shoqapik.btemobs.compat.dungeons.BuiltInConflicts.resolve(crafted, builtInChoice);
+            if (crafted == null) return;
             ItemStack craftedCopy = crafted.copy();
             placeResult(recipe, crafted, skipAnimation);
             // Tareas de quest CRAFT_UNIQUE (p. ej. craftear 15 Artifacts distintos)

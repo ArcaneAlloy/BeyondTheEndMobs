@@ -30,6 +30,8 @@ public abstract class BteAbstractCraftScreen<T extends BteAbstractCraftMenu> ext
 
     public EditBox searchBox;
     private String previousSearch = "";
+    /** Aviso de encantamiento incorporado incompatible (mejora de Anna), mientras está abierto. */
+    private BuiltInConflictDialog conflictDialog = null;
 
 
     public BteAbstractCraftScreen(T containerMenu, Inventory inventory, Component component) {
@@ -74,7 +76,22 @@ public abstract class BteAbstractCraftScreen<T extends BteAbstractCraftMenu> ext
                 // Usar la ultima receta clickada en el libro si disponible
                 // Si no, enviar null y dejar que el servidor elija la receta correcta
                 Recipe<?> recipe = BteAbstractCraftScreen.this.recipeBookComponent.recipeBookPage.getLastClickedRecipe();
-                BteAbstractCraftScreen.this.menu.craftItemClient(recipe, BteAbstractCraftScreen.this.shouldSkipCraftAnimation());
+                boolean skip = BteAbstractCraftScreen.this.shouldSkipCraftAnimation();
+                // Si el objeto mejorado trae un encantamiento incorporado incompatible con uno de la base, el
+                // jugador elige antes cuál conservar (BuiltInConflicts)
+                java.util.List<fr.shoqapik.btemobs.compat.dungeons.BuiltInConflicts.Conflict> conflicts = conflictsFor(recipe);
+                if (!conflicts.isEmpty()) {
+                    conflictDialog = new BuiltInConflictDialog(BteAbstractCraftScreen.this.font,
+                            BteAbstractCraftScreen.this.width, BteAbstractCraftScreen.this.height, conflicts,
+                            choice -> {
+                                conflictDialog = null;
+                                BteAbstractCraftScreen.this.menu.craftItemClient(recipe, skip, choice);
+                                BteAbstractCraftScreen.this.craftButton.active = false;
+                            },
+                            () -> conflictDialog = null);
+                    return;
+                }
+                BteAbstractCraftScreen.this.menu.craftItemClient(recipe, skip);
                 BteAbstractCraftScreen.this.craftButton.active = false;
             }
         }));
@@ -83,8 +100,24 @@ public abstract class BteAbstractCraftScreen<T extends BteAbstractCraftMenu> ext
         this.setInitialFocus(this.recipeBookComponent);
     }
 
+    protected boolean isConflictDialogOpen() {
+        return this.conflictDialog != null;
+    }
+
+    /** Conflictos de encantamientos incorporados del objeto que va a salir (lo calcula igual que el servidor). */
+    private java.util.List<fr.shoqapik.btemobs.compat.dungeons.BuiltInConflicts.Conflict> conflictsFor(Recipe<?> clicked) {
+        try {
+            Recipe<?> recipe = this.menu.resolveRecipe(this.minecraft.level, clicked);
+            if (recipe == null) return java.util.List.of();
+            return fr.shoqapik.btemobs.compat.dungeons.BuiltInConflicts.find(this.menu.assembleResult(recipe));
+        } catch (Exception e) {
+            return java.util.List.of();
+        }
+    }
+
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (this.conflictDialog != null) return this.conflictDialog.keyPressed(keyCode);
         if (this.searchBox.isFocused()) {
             if (this.searchBox.keyPressed(keyCode, scanCode, modifiers)) return true;
             // Bloquear E para que no cierre el menu mientras se escribe
@@ -149,6 +182,10 @@ public abstract class BteAbstractCraftScreen<T extends BteAbstractCraftMenu> ext
         // El hint y texto se dibujan dentro de BteRecipeBookComponent.render()
         // en la misma capa Z (translate 0,0,100) que el panel del libro
 
+        if (this.conflictDialog != null) {
+            this.conflictDialog.render(pPoseStack, pMouseX, pMouseY, pPartialTick, this.width, this.height);
+            return;
+        }
         this.renderTooltip(pPoseStack, pMouseX, pMouseY);
         this.recipeBookComponent.renderTooltip(pPoseStack, this.leftPos, this.topPos, pMouseX, pMouseY);
     }
@@ -172,6 +209,7 @@ public abstract class BteAbstractCraftScreen<T extends BteAbstractCraftMenu> ext
 
     @Override
     public boolean mouseClicked(double pMouseX, double pMouseY, int pButton) {
+        if (this.conflictDialog != null) return this.conflictDialog.mouseClicked(pMouseX, pMouseY, pButton);
         // Clic sobre un ingrediente de previsualizacion: abre sus recetas en JEI
         if (GhostJeiLink.click(this, this.recipeBookComponent.getGhostRecipe(), this.leftPos, this.topPos, pMouseX, pMouseY, pButton)) return true;
         if (this.searchBox.mouseClicked(pMouseX, pMouseY, pButton)) {

@@ -14,14 +14,21 @@ public class CraftItemPacket {
 
     public final ResourceLocation recipe;
     public final boolean skipAnimation;
+    /** Elección ante un encantamiento incorporado incompatible (BuiltInConflicts.NO_CHOICE / KEEP_*). */
+    public final int builtInChoice;
 
     public CraftItemPacket(Recipe<?> recipe, boolean skipAnimation) {
-        this(recipe == null ? null : recipe.getId(), skipAnimation);
+        this(recipe, skipAnimation, 0);
     }
 
-    public CraftItemPacket(ResourceLocation recipe, boolean skipAnimation) {
+    public CraftItemPacket(Recipe<?> recipe, boolean skipAnimation, int builtInChoice) {
+        this(recipe == null ? null : recipe.getId(), skipAnimation, builtInChoice);
+    }
+
+    public CraftItemPacket(ResourceLocation recipe, boolean skipAnimation, int builtInChoice) {
         this.recipe = recipe;
         this.skipAnimation = skipAnimation;
+        this.builtInChoice = builtInChoice;
     }
 
     public static void handle(CraftItemPacket msg, Supplier<NetworkEvent.Context> ctx) {
@@ -35,7 +42,8 @@ public class CraftItemPacket {
     public static CraftItemPacket decode(FriendlyByteBuf packetBuffer) {
         ResourceLocation location = packetBuffer.readBoolean() ? packetBuffer.readResourceLocation() : null;
         boolean skipAnimation = packetBuffer.readBoolean();
-        return new CraftItemPacket(location, skipAnimation);
+        int builtInChoice = packetBuffer.readByte();
+        return new CraftItemPacket(location, skipAnimation, builtInChoice);
     }
 
     public static void encode(CraftItemPacket msg, FriendlyByteBuf packetBuffer) {
@@ -46,5 +54,6 @@ public class CraftItemPacket {
             packetBuffer.writeBoolean(false);
         }
         packetBuffer.writeBoolean(msg.skipAnimation);
+        packetBuffer.writeByte(msg.builtInChoice);
     }
 }

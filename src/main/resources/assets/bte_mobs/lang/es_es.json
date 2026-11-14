@@ -736,5 +736,10 @@
   "task.quest.noah_haunted_bell.1": "Entrega 1x Cuenta de alma",
   "title.quest.oriana_chorus_dust": "Polvo de Chorus",
   "desc.quest.oriana_chorus_dust": "Los Endergrados... ¿Te has preguntado alguna vez cómo pueden flotar por el End?\n\nHmmm, sí, es gracias al polvo que tienen en su interior, que obtienen al procesar la Fruta chorus.\n\nTráemelo; con este ingrediente, Anna podrá mejorar tus armaduras y crear varios artefactos.",
-  "task.quest.oriana_chorus_dust.0": "Entrega 1x Polvo de Chorus"
+  "task.quest.oriana_chorus_dust.0": "Entrega 1x Polvo de Chorus",
+  "gui.bte_mobs.builtin_conflict.title": "Encantamientos incompatibles",
+  "gui.bte_mobs.builtin_conflict.body": "%s y el incorporado %s son incompatibles. Elige cuál conservará el objeto mejorado:",
+  "gui.bte_mobs.builtin_conflict.note": "El otro se perderá.",
+  "gui.bte_mobs.builtin_conflict.keep_enchanted": "Conservar %s (encantado)",
+  "gui.bte_mobs.builtin_conflict.keep_builtin": "Conservar %s (incorporado)"
 }

@@ -321,7 +321,7 @@ public class BteMobsMod {
             BteAbstractCraftMenu menu = (BteAbstractCraftMenu) ctx.get().getSender().containerMenu;
             Optional<? extends Recipe<?>> recipe = Optional.empty();
             if(msg.recipe != null) recipe = ctx.get().getSender().getServer().getRecipeManager().byKey(msg.recipe);
-            menu.craftItemServer(ctx.get().getSender(), recipe, msg.skipAnimation);
+            menu.craftItemServer(ctx.get().getSender(), recipe, msg.skipAnimation, msg.builtInChoice);
         }
     }
 
