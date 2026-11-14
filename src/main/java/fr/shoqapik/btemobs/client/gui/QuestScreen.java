@@ -295,6 +295,8 @@ public class QuestScreen extends Screen {
             button.setIsLock(!isUnlock);
             button.deferTooltip = true;
             if (!isUnlock) button.listComponents = QuestTexts.lockedTooltip(rumor.getValue());
+            // Lista para completar: chispas doradas sobre el botón
+            button.readyGlow = isUnlock && rumor.getValue().isComplete && !rumor.getValue().isReclaim;
             buttons.add(this.addRenderableWidget(button));
         }
 
@@ -359,6 +361,8 @@ public class QuestScreen extends Screen {
                                 currentQuest.getReclaim().count, costIcon.getHoverName()), 150), p_93677_, p_93678_);
                     }
                 }
+                // Quest lista para completar (aquí o con el NPC): chispas doradas sobre el botón
+                if (isComplete && !isReclaim) ReadyGlow.render(p_93676_, this, this.x, this.y, this.width, this.height);
             }
         });
         this.trackBox = this.addRenderableWidget(new Button(this.stateQuest.x + this.stateQuest.getWidth() + 6, this.stateQuest.y, 20, 20,
@@ -516,6 +520,8 @@ public class QuestScreen extends Screen {
                 button.setIsLock(!isUnlock);
                 button.deferTooltip = true;
                 if (!isUnlock) button.listComponents = QuestTexts.lockedTooltip(entry.getValue());
+                // Lista para completar: chispas doradas sobre el botón
+                button.readyGlow = isUnlock && entry.getValue().isComplete && !entry.getValue().isReclaim;
                 if (entry.getValue().isComplete && !entry.getValue().isReclaim){
                     button.isSelect = true;
                 }

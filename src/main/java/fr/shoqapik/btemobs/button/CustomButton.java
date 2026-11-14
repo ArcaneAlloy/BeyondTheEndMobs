@@ -24,6 +24,8 @@ public class CustomButton extends Button {
     public List<Component> listComponents = new ArrayList<>();
     /** Si es true, el botón no dibuja su tooltip; lo hace la pantalla al final del frame (para que nada lo tape). */
     public boolean deferTooltip = false;
+    /** Quest que ya se puede completar: chispas doradas y borde que late (ReadyGlow). */
+    public boolean readyGlow = false;
     public float[] color = new float[]{
             1.0F,1.0F,1.0F,1.0F
     };
@@ -100,6 +102,9 @@ public class CustomButton extends Button {
             }
         } else {
             renderScrollingText(poseStack, 0xFFFFFF);
+        }
+        if (this.readyGlow && !this.isLock) {
+            fr.shoqapik.btemobs.client.gui.ReadyGlow.render(poseStack, this, this.x, this.y, this.width, this.height);
         }
     }
 
