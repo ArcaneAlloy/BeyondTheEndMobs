@@ -110,12 +110,14 @@ public final class WelcomeClient {
             case HOME_ZONE -> new String[]{"tour_teleporter"};
             case HOME_RETURN -> new String[]{"tour_home_zone"};
             case ELEVATOR -> new String[]{"tour_elevator"};
+            // Después, al pasarla, sale la del portal (ver onTourCardsDone)
+            case OVERWORLD_PORTAL -> new String[]{"tour_portal_room"};
             default -> new String[0];
         };
     }
 
-    /** Tarjetas del final del tutorial (al bajar con el ascensor a la Portal Room). */
-    private static final String[] FINAL_CARDS = {"tour_portal_room", "all_set"};
+    /** Tarjeta del final del tutorial (al llegar al Overworld por su portal). */
+    private static final String[] FINAL_CARDS = {"all_set"};
     /** Ticks antes de la tarjeta de cada parada (tras el teletransporte, para que se carguen los chunks). */
     private static final int TOUR_DELAY = 20;
     /** Parada cuyas tarjetas se están mostrando: al pasarlas, el paso cuenta (o empieza su acción). */
@@ -277,7 +279,8 @@ public final class WelcomeClient {
      * Las tarjetas salen siempre, también al volver a entrar al mundo: los pasos de solo tarjeta cuentan al pasarlas.
      */
     private static void startTourStop(Minecraft mc, WelcomeHandler.Step step, boolean teleport) {
-        if (teleport) BteMobsMod.sendToServer(new fr.shoqapik.btemobs.packets.WelcomeTourPacket(step));
+        tourStage = 0;
+        if (teleport) BteMobsMod.sendToServer(new fr.shoqapik.btemobs.packets.WelcomeTourPacket(step, 0));
         Component sneak = mc.options.keyShift.getTranslatedKeyMessage();
         Component use = mc.options.keyUse.getTranslatedKeyMessage();
         // Pasos con algo que hacer después de la tarjeta: su aviso arriba (sale al pasar la tarjeta)
@@ -300,8 +303,19 @@ public final class WelcomeClient {
                     Component.translatable("toast.bte_mobs.welcome_next.portal_room"),
                     new ItemStack(Items.ENDER_PEARL)));
             CARD_ARGS.put("tour_elevator", new Object[]{sneak, mc.options.keyJump.getTranslatedKeyMessage()});
+        } else if (step == WelcomeHandler.Step.OVERWORLD_PORTAL) {
+            addStepToast(step, new QuestReadyToast(
+                    Component.translatable("toast.bte_mobs.welcome_next"),
+                    Component.translatable("toast.bte_mobs.welcome_next.overworld_portal"),
+                    new ItemStack(Items.GRASS_BLOCK)));
         } else if (step == WelcomeHandler.Step.HOME_RETURN) {
-            CARD_ARGS.put("tour_home_zone", new Object[]{mc.options.keyInventory.getTranslatedKeyMessage()});
+            // Tiene que volver él con el botón de Teletransporte del inventario (así aprende a usarlo)
+            Component key = mc.options.keyInventory.getTranslatedKeyMessage();
+            addStepToast(step, new QuestReadyToast(
+                    Component.translatable("toast.bte_mobs.welcome_next.ender_eyes", key),
+                    Component.translatable("toast.bte_mobs.welcome_next.teleport"),
+                    FORGOTTEN_REALM_ICON));
+            CARD_ARGS.put("tour_home_zone", new Object[]{key});
         }
         tourCardsStep = step;
         homeWait = -1;
@@ -315,9 +329,25 @@ public final class WelcomeClient {
         }
     }
 
+    /** Parte de la parada actual (el Overworld Portal tiene dos: la entrada de la Portal Room y el portal). */
+    private static int tourStage = 0;
+
     /** Ha pasado la tarjeta de una parada: los de solo tarjeta cuentan; los demás empiezan su acción. */
     private static void onTourCardsDone(WelcomeHandler.Step step) {
         if (!active || revealPending || WelcomeHandler.current(talked) != step) return;
+        if (step == WelcomeHandler.Step.OVERWORLD_PORTAL && tourStage == 0) {
+            // Después de la Portal Room, al Overworld Portal
+            tourStage = 1;
+            BteMobsMod.sendToServer(new fr.shoqapik.btemobs.packets.WelcomeTourPacket(step, 1));
+            tourCardsStep = step;
+            boolean suppressed = suppressCards;
+            suppressCards = false;
+            startCards(new String[]{"tour_overworld_portal"}, TOUR_DELAY, false);
+            suppressCards = suppressed;
+            Minecraft.getInstance().getSoundManager().play(
+                    SimpleSoundInstance.forUI(SoundEvents.ENDERMAN_TELEPORT, 1.0F, 0.6F));
+            return;
+        }
         if (WelcomeHandler.isTourCardStep(step) || step == WelcomeHandler.Step.WAYSTONE) {
             // La waystone: desde ahora cuenta en cuanto la active
             BteMobsMod.sendToServer(new WelcomeStepPacket(step));
@@ -1742,9 +1772,9 @@ public final class WelcomeClient {
             if (!WelcomeHandler.isClientStep(target) && !teleportStep) return;
             if (!(event.getScreen() instanceof InventoryScreen screen)) return;
             // Menú de Ojos de Ender: para qué sirve cada botón de la izquierda (sin tener que abrirlos); Quests: el suyo
-            if (target == WelcomeHandler.Step.ENDER_EYES || target == WelcomeHandler.Step.QUEST_LOG) {
-                drawInventoryLabels(event.getPoseStack(), screen, target == WelcomeHandler.Step.ENDER_EYES);
-            }
+            if (target == WelcomeHandler.Step.ENDER_EYES) drawInventoryLabels(event.getPoseStack(), screen, null);
+            else if (target == WelcomeHandler.Step.QUEST_LOG) drawInventoryLabels(event.getPoseStack(), screen, "quests");
+            else if (target == WelcomeHandler.Step.HOME_RETURN) drawInventoryLabels(event.getPoseStack(), screen, "teleport");
             Object tomeButton = teleportStep ? forgottenTomeButton() : null;
             if (target == WelcomeHandler.Step.DIM_STORAGE_BUTTON) {
                 // El botón del Dimensional Storage lo dibuja su mod encima del inventario (no es un widget)
@@ -1775,9 +1805,10 @@ public final class WelcomeClient {
 
         /**
          * Etiquetas junto a los botones de la izquierda del inventario (Ojos de Ender, Quests, mochila, Dimensional
-         * Storage y teletransporte): nombre y para qué sirve. all = false: solo la del botón de Quests.
+         * Storage y teletransporte): nombre y para qué sirve. only: solo la de ese botón (null = todas).
          */
-        private static void drawInventoryLabels(PoseStack pose, InventoryScreen screen, boolean all) {
+        private static void drawInventoryLabels(PoseStack pose, InventoryScreen screen, String only) {
+            boolean all = only == null;
             Object tome = forgottenTomeButton();
             for (GuiEventListener child : screen.children()) {
                 if (!(child instanceof AbstractWidget widget) || !widget.visible) continue;
@@ -1786,7 +1817,7 @@ public final class WelcomeClient {
                         : name.startsWith(QuestLogButton.class.getName()) ? "quests"
                         : name.startsWith(BACKPACK_BUTTON) ? "backpack"
                         : tome != null && widget == tome ? "teleport" : null;
-                if (key == null || (!all && !key.equals("quests"))) continue;
+                if (key == null || (!all && !key.equals(only))) continue;
                 drawButtonLabel(pose, screen, key, widget.x, widget.y, widget.getWidth(), widget.getHeight());
             }
             // El botón del Dimensional Storage lo dibuja su mod (no es un widget): en su sitio de siempre

@@ -23,9 +23,10 @@ import net.minecraftforge.fml.common.Mod;
  * 2. Pasos del inventario (ver ORDER): abrir el menú de Ojos de Ender y después el libro de quests.
  * 3. Recorrido (ver isTourStep): el servidor lleva al jugador a cada sitio (delante de Anna, Noah, Antonio y Oriana, la
  *    planta de las salas, el Summoning Altar, el Crafting Terminal, el Jumbo Furnace, el Dimensional Storage, la
- *    waystone, el teletransportador a la Home Zone y el ascensor) y el cliente explica cada uno con una tarjeta.
- *    Los de solo tarjeta cuentan al pasarla; la waystone cuenta al activarla, el teletransportador al llegar a la Home
- *    Zone (si no lo usa, se le lleva) y el ascensor al bajar a la Portal Room, donde termina el tutorial.
+ *    waystone, el teletransportador a la Home Zone, el ascensor y el Overworld Portal) y el cliente explica cada uno
+ *    con una tarjeta. Los de solo tarjeta cuentan al pasarla; la waystone cuenta al activarla, el teletransportador al
+ *    llegar a la Home Zone (si no lo usa, se le lleva), la vuelta con el botón de Teletransporte al llegar al Lobby, el
+ *    ascensor al bajar a la Portal Room y el Overworld Portal al llegar al Overworld, donde termina el tutorial.
  * 4. El resto (mochila, y los sitios del Lobby si se salta el tutorial) no es un paso: sale un aviso la primera vez que
  *    el jugador llega a cada sitio (ver HINTS), también con el tutorial terminado.
  *
@@ -109,7 +110,9 @@ public final class WelcomeHandler {
         /** Llegar a la Storage Room (antes de abrir el Crafting Terminal); lo detecta el cliente por cercanía. */
         STORAGE_ROOM(null),
         /** Recorrido: la planta de las 4 salas (Summoning Altar, Storage Room, waystone y ascensor). */
-        LOWER_FLOOR(null);
+        LOWER_FLOOR(null),
+        /** Recorrido: delante del Overworld Portal de la Portal Room; cuenta al llegar al Overworld (último paso). */
+        OVERWORLD_PORTAL(null);
 
         /** NPC del paso, o null si no es hablar con un NPC. */
         public final BteNpcType npc;
@@ -133,18 +136,19 @@ public final class WelcomeHandler {
     public static final Step[] ORDER = {Step.ENDER_EYES, Step.QUEST_LOG,
             Step.BLACKSMITH, Step.WARLOCK, Step.OBELISK, Step.EXPLORER, Step.DRUID,
             Step.LOWER_FLOOR, Step.ALTAR, Step.STORAGE, Step.FURNACE, Step.DIM_STORAGE,
-            Step.WAYSTONE, Step.HOME_ZONE, Step.HOME_RETURN, Step.ELEVATOR};
+            Step.WAYSTONE, Step.HOME_ZONE, Step.HOME_RETURN, Step.ELEVATOR, Step.OVERWORLD_PORTAL};
 
     /** Pasos del recorrido: el servidor lleva al jugador a su sitio (ver tourArrive) y el cliente lo explica. */
     public static boolean isTourStep(Step step) {
-        return isTourCardStep(step) || step == Step.WAYSTONE || step == Step.HOME_ZONE || step == Step.ELEVATOR;
+        return isTourCardStep(step) || step == Step.WAYSTONE || step == Step.HOME_ZONE || step == Step.HOME_RETURN
+                || step == Step.ELEVATOR || step == Step.OVERWORLD_PORTAL;
     }
 
     /** Pasos del recorrido que son solo una explicación: cuentan cuando el cliente termina de mostrar su tarjeta. */
     public static boolean isTourCardStep(Step step) {
         return step == Step.BLACKSMITH || step == Step.WARLOCK || step == Step.EXPLORER || step == Step.DRUID
                 || step == Step.OBELISK || step == Step.LOWER_FLOOR || step == Step.ALTAR || step == Step.STORAGE || step == Step.FURNACE
-                || step == Step.DIM_STORAGE || step == Step.HOME_RETURN;
+                || step == Step.DIM_STORAGE;
     }
 
     /**
@@ -364,13 +368,11 @@ public final class WelcomeHandler {
             WAYSTONE_ARMED.remove(player.getUUID());
             // El recorrido ya ha pasado por la Home Zone, el Summoning Altar, el ascensor y la Portal Room: sus avisos
             // no tienen que volver a salir
-            // Tampoco el de la mochila: se le da justo ahora y el aviso salía nada más terminar
+            // Tampoco el de la mochila: ya la lleva puesta desde el principio (la del Starter Kit)
             int seen = hints(tag) | Step.HOME_ZONE.bit() | Step.ALTAR.bit() | Step.ELEVATOR.bit() | Step.PORTAL_ROOM.bit()
                     | Step.BACKPACK_EQUIP.bit();
             tag.putInt(HINTS_TAG, seen);
             BteMobsMod.sendToClient(new fr.shoqapik.btemobs.packets.WelcomeHintsPacket(seen), player);
-            // La mochila ya no tiene paso propio: se da al terminar (si no tiene ninguna) y su aviso explica cómo usarla
-            giveBackpackOnce(player, tag);
         }
         BteMobsMod.sendToClient(new WelcomePacket(false, done, finished), player);
     }
@@ -401,8 +403,15 @@ public final class WelcomeHandler {
         if (player.tickCount % 10 == 0) {
             CompoundTag tag = data(player);
             Step step = tag.getBoolean(DONE) ? null : current(tag.getInt(TALKED));
+            // Jugador nuevo: la mochila del Starter Kit se le pone en la espalda (ranura de Curios)
+            if (!tag.getBoolean(DONE)) autoEquipBackpack(player, tag);
             boolean inLobby = player.level.dimension().location().equals(LOBBY_ID);
-            if (step == Step.WAYSTONE) {
+            if (step == Step.OVERWORLD_PORTAL) {
+                // Ha atravesado el Overworld Portal: empieza la aventura y termina el tutorial
+                if (player.level.dimension() == net.minecraft.world.level.Level.OVERWORLD) {
+                    complete(player, s -> s == Step.OVERWORLD_PORTAL);
+                }
+            } else if (step == Step.WAYSTONE) {
                 // Solo después de ver su tarjeta (si ya estaba activa, no se salta la explicación)
                 if (WAYSTONE_ARMED.contains(player.getUUID()) && QuestTriggers.hasActiveWaystoneIn(player, LOBBY)) {
                     complete(player, s -> s == Step.WAYSTONE);
@@ -441,7 +450,9 @@ public final class WelcomeHandler {
 
     // ------------------------------------------------------------------ Mochila (Backpacked)
 
-    private static final String BACKPACK_GIVEN = "backpack_given";
+    /** La mochila del kit inicial ya se ha equipado sola (una sola vez: si después se la quita, no se vuelve a poner). */
+    private static final String BACKPACK_EQUIPPED = "backpack_equipped";
+    private static java.lang.reflect.Method setBackpackStack;
     private static final ResourceLocation BACKPACK_ID = new ResourceLocation("backpacked", "backpack");
     private static java.lang.reflect.Method getBackpackStack;
     private static boolean backpackLookedUp = false;
@@ -455,11 +466,14 @@ public final class WelcomeHandler {
             backpackLookedUp = true;
             try {
                 if (net.minecraftforge.fml.ModList.get().isLoaded("backpacked")) {
-                    getBackpackStack = Class.forName("com.mrcrayfish.backpacked.Backpacked")
-                            .getMethod("getBackpackStack", Player.class);
+                    Class<?> backpacked = Class.forName("com.mrcrayfish.backpacked.Backpacked");
+                    getBackpackStack = backpacked.getMethod("getBackpackStack", Player.class);
+                    setBackpackStack = backpacked.getMethod("setBackpackStack", Player.class,
+                            net.minecraft.world.item.ItemStack.class);
                 }
             } catch (Throwable ignored) {
                 getBackpackStack = null;
+                setBackpackStack = null;
             }
         }
         if (getBackpackStack == null) return null;
@@ -471,26 +485,51 @@ public final class WelcomeHandler {
         }
     }
 
-    private static boolean hasBackpackItem(ServerPlayer player) {
-        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
-            if (BACKPACK_ID.equals(ForgeRegistries.ITEMS.getKey(player.getInventory().getItem(i).getItem()))) return true;
+    /**
+     * El Starter Kit da la mochila en el inventario (no sabe usar ranuras de Curios). Mientras el jugador no ha
+     * terminado el tutorial, la primera mochila que tenga en el inventario se le pone en la espalda, si no lleva
+     * ninguna. Solo una vez por jugador.
+     */
+    private static void autoEquipBackpack(ServerPlayer player, CompoundTag tag) {
+        if (tag.getBoolean(BACKPACK_EQUIPPED)) return;
+        net.minecraft.world.item.ItemStack worn = equippedBackpack(player);
+        if (worn == null) return;
+        if (!worn.isEmpty()) {
+            tag.putBoolean(BACKPACK_EQUIPPED, true);
+            return;
         }
-        return false;
+        net.minecraft.world.item.Item item = ForgeRegistries.ITEMS.getValue(BACKPACK_ID);
+        net.minecraft.world.entity.player.Inventory inv = player.getInventory();
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            net.minecraft.world.item.ItemStack stack = inv.getItem(i);
+            if (stack.isEmpty() || stack.getItem() != item) continue;
+            net.minecraft.world.item.ItemStack one = stack.copy();
+            one.setCount(1);
+            if (!wearBackpack(player, one)) return;
+            stack.shrink(1);
+            inv.setChanged();
+            tag.putBoolean(BACKPACK_EQUIPPED, true);
+            return;
+        }
     }
 
-    /** Da una mochila (una sola vez) si no lleva ninguna puesta ni en el inventario. */
-    private static void giveBackpackOnce(ServerPlayer player, CompoundTag tag) {
-        if (tag.getBoolean(BACKPACK_GIVEN)) return;
+    /** Pone la mochila en la espalda (Backpacked usa la ranura "back" de Curios si está Curios). */
+    private static boolean wearBackpack(ServerPlayer player, net.minecraft.world.item.ItemStack stack) {
         net.minecraft.world.item.ItemStack worn = equippedBackpack(player);
-        if (worn == null || !worn.isEmpty() || hasBackpackItem(player)) return;
-        tag.putBoolean(BACKPACK_GIVEN, true);
-        net.minecraft.world.item.Item item = ForgeRegistries.ITEMS.getValue(BACKPACK_ID);
-        if (item != null) player.getInventory().placeItemBackInInventory(new net.minecraft.world.item.ItemStack(item));
+        if (setBackpackStack == null || worn == null || !worn.isEmpty()) return false;
+        try {
+            Object ok = setBackpackStack.invoke(null, player, stack);
+            if (!(ok instanceof Boolean b) || !b) return false;
+            net.minecraft.world.item.ItemStack now = equippedBackpack(player);
+            return now != null && !now.isEmpty();
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /**
      * Pasos de la mochila (ya no están en ORDER: se quedan por si se vuelven a usar). Sin Backpacked se dan por hechos. Equiparla cuenta en cuanto la lleva puesta (si ya la
-     * llevaba, el paso se salta solo); si no tiene ninguna mochila, se le da una (una sola vez).
+     * llevaba, el paso se salta solo). La mochila la da el Starter Kit.
      */
     private static void tickBackpack(ServerPlayer player, CompoundTag tag, Step step) {
         net.minecraft.world.item.ItemStack worn = equippedBackpack(player);
@@ -499,13 +538,7 @@ public final class WelcomeHandler {
             return;
         }
         if (step != Step.BACKPACK_EQUIP) return;
-        if (!worn.isEmpty()) {
-            complete(player, s -> s == Step.BACKPACK_EQUIP);
-        } else if (!tag.getBoolean(BACKPACK_GIVEN) && !hasBackpackItem(player)) {
-            tag.putBoolean(BACKPACK_GIVEN, true);
-            net.minecraft.world.item.Item item = ForgeRegistries.ITEMS.getValue(BACKPACK_ID);
-            if (item != null) player.getInventory().placeItemBackInInventory(new net.minecraft.world.item.ItemStack(item));
-        }
+        if (!worn.isEmpty()) complete(player, s -> s == Step.BACKPACK_EQUIP);
     }
 
     /** Al reaparecer tras morir no cuenta como teletransporte. */
@@ -551,9 +584,9 @@ public final class WelcomeHandler {
      * El cliente va a explicar este paso del recorrido: se lleva al jugador a su sitio. Solo si es el paso que toca
      * (al volver a entrar al mundo a mitad del recorrido, se le vuelve a llevar).
      */
-    public static void tourArrive(ServerPlayer player, Step step) {
+    public static void tourArrive(ServerPlayer player, Step step, int stage) {
         if (step == null || !isTourStep(step) || currentStep(player) != step) return;
-        Stop stop = stopFor(player, step);
+        Stop stop = stopFor(player, step, stage);
         if (stop == null) return;
         player.stopRiding();
         player.teleportTo(stop.level(), stop.x(), stop.y(), stop.z(), stop.yaw(), stop.pitch());
@@ -567,7 +600,7 @@ public final class WelcomeHandler {
      * Sitio de cada paso del recorrido. Las salas: donde se queda el jugador y lo que tiene que tener delante (el
      * Summoning Altar, el Crafting Terminal...). Los NPCs: delante de ellos, mirándoles. La Home Zone: donde esté.
      */
-    private static Stop stopFor(ServerPlayer player, Step step) {
+    private static Stop stopFor(ServerPlayer player, Step step, int stage) {
         net.minecraft.server.level.ServerLevel lobby = player.server.getLevel(LOBBY);
         if (lobby == null) return null;
         return switch (step) {
@@ -584,6 +617,11 @@ public final class WelcomeHandler {
             case HOME_ZONE -> roomStop(lobby, -33, 111, -2, -32.5D, 111.3D, -3.5D);
             // Encima del ascensor, mirando hacia el Lobby
             case ELEVATOR -> roomStop(lobby, 0, 112, -33, 0.5D, 110.0D, -20.5D);
+            // Primero en la entrada de la Portal Room (al bajar del ascensor), mirando hacia la sala; después delante
+            // del Overworld Portal, mirándolo
+            case OVERWORLD_PORTAL -> stage == 0
+                    ? roomStop(lobby, 0, 80, -28, 0.5D, 81.6D, 10.0D)
+                    : roomStop(lobby, 0, 87, 30, 0.5D, 89.0D, 32.5D);
             default -> null;
         };
     }
@@ -720,7 +758,6 @@ public final class WelcomeHandler {
         // Quien salta el tutorial ya conoce el Lobby: tampoco le salen los avisos
         tag.putInt(HINTS_TAG, ALL_HINTS);
         BteMobsMod.sendToClient(new fr.shoqapik.btemobs.packets.WelcomeHintsPacket(ALL_HINTS), player);
-        giveBackpackOnce(player, tag);
     }
 
     /** Debug: vuelve a empezar la bienvenida del jugador (títulos incluidos). */
