@@ -18,14 +18,18 @@ import net.minecraftforge.fml.common.Mod;
 /**
  * Bienvenida al entrar por primera vez en un mundo.
  *
- * 1. El cliente muestra unos títulos en el centro de la pantalla: hay que reunir los 24 Ojos de Ender para abrir el
- *    portal Beyond The End, y los habitantes del Lobby ayudarán.
- * 2. Después, un objetivo aparte (no es una quest), EN ORDEN: hablar con Anna, Antonio y Noah, abrir el Obelisco
- *    de Experiencia que hay junto a Noah y hablar con Oriana. Lo que toca lleva un haz de luz tipo faro (y un "!"
- *    dorado si es un NPC), y el objetivo sale en el panel de seguimiento. Hacerlo fuera de orden no cuenta.
- * 3. Al hablar con los 4 sale un aviso que lleva al inventario (Ojos de Ender y libro de quests).
+ * 1. El cliente muestra dos títulos en el centro de la pantalla: esto es The Forgotten Realm, donde viven los 4 NPCs que
+ *    ayudarán en la aventura, y el objetivo es conseguir los 24 Ojos de Ender.
+ * 2. Pasos del inventario (ver ORDER): abrir el menú de Ojos de Ender y después el libro de quests.
+ * 3. Recorrido (ver isTourStep): el servidor lleva al jugador a cada sitio (delante de Anna, Noah, Antonio y Oriana, la
+ *    planta de las salas, el Summoning Altar, el Crafting Terminal, el Jumbo Furnace, el Dimensional Storage, la
+ *    waystone, el teletransportador a la Home Zone y el ascensor) y el cliente explica cada uno con una tarjeta.
+ *    Los de solo tarjeta cuentan al pasarla; la waystone cuenta al activarla, el teletransportador al llegar a la Home
+ *    Zone (si no lo usa, se le lleva) y el ascensor al bajar a la Portal Room, donde termina el tutorial.
+ * 4. El resto (mochila, y los sitios del Lobby si se salta el tutorial) no es un paso: sale un aviso la primera vez que
+ *    el jugador llega a cada sitio (ver HINTS), también con el tutorial terminado.
  *
- * Los títulos se repiten en cada entrada hasta que hable con el primer NPC del recorrido.
+ * Los títulos se repiten en cada entrada hasta que se pasan.
  * El estado se guarda por jugador en sus datos persistentes (se mantiene al morir).
  */
 @Mod.EventBusSubscriber(modid = BteMobsMod.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
@@ -103,7 +107,9 @@ public final class WelcomeHandler {
         /** Abrir "Customize" dentro de la mochila (skins de la mochila). */
         BACKPACK_SKINS(null),
         /** Llegar a la Storage Room (antes de abrir el Crafting Terminal); lo detecta el cliente por cercanía. */
-        STORAGE_ROOM(null);
+        STORAGE_ROOM(null),
+        /** Recorrido: la planta de las 4 salas (Summoning Altar, Storage Room, waystone y ascensor). */
+        LOWER_FLOOR(null);
 
         /** NPC del paso, o null si no es hablar con un NPC. */
         public final BteNpcType npc;
@@ -118,17 +124,45 @@ public final class WelcomeHandler {
     }
 
     /**
-     * Orden del recorrido: Anna, Antonio, Noah, Obelisco de Experiencia (junto a Noah), Oriana, y después los botones
-     * del inventario: menú de Ojos de Ender (y dentro de él: el Twilight Forest, un Ojo y un menú de recetas), libro de quests y "Teleport to The Forgotten Realm", y por último
-     * activar la waystone del Lobby, visitar la Home Zone y volver, y en la Storage Room abrir el Crafting Terminal, el Jumbo Furnace y el Dimensional Storage (con clic derecho y
-     * con su botón del inventario), entrar en la sala del Summoning Altar bajar con el ascensor a la Portal Room y hablar
-     * allí con Noah. BTE_PORTAL y BACK_TO_PORTAL_ROOM ya no están en el orden (se podía hablar con Noah antes de bajar al portal).
+     * Orden del tutorial: el menú de Ojos de Ender y el libro de quests (desde el inventario), y el recorrido con
+     * teletransportes: Anna, Noah, el Obelisco de Experiencia (junto a Noah), Antonio, Oriana, la planta de las salas, Summoning Altar, Crafting Terminal, Jumbo
+     * Furnace, Dimensional Storage, waystone, teletransportador, Home Zone y ascensor (hasta la Portal Room).
+     * Los demás pasos del enum ya no están en el orden: se guardan por compatibilidad con los datos de los jugadores, y
+     * algunos se usan como avisos (HINTS).
      */
-    public static final Step[] ORDER = {Step.BLACKSMITH, Step.EXPLORER, Step.WARLOCK, Step.OBELISK, Step.DRUID,
-            Step.ENDER_EYES, Step.EE_EYE, Step.EE_RECIPES, Step.QUEST_LOG, Step.TELEPORT, Step.WAYSTONE, Step.WAYSTONE_RENAME, Step.HOME_ZONE, Step.HOME_RETURN,
-            Step.STORAGE_ROOM, Step.STORAGE, Step.FURNACE, Step.DIM_STORAGE, Step.DIM_STORAGE_BUTTON, Step.MATRIX,
-            Step.BACKPACK_EQUIP, Step.BACKPACK_OPEN, Step.BACKPACK_SKINS, Step.ALTAR, Step.ELEVATOR,
-            Step.PORTAL_ROOM};
+    public static final Step[] ORDER = {Step.ENDER_EYES, Step.QUEST_LOG,
+            Step.BLACKSMITH, Step.WARLOCK, Step.OBELISK, Step.EXPLORER, Step.DRUID,
+            Step.LOWER_FLOOR, Step.ALTAR, Step.STORAGE, Step.FURNACE, Step.DIM_STORAGE,
+            Step.WAYSTONE, Step.HOME_ZONE, Step.HOME_RETURN, Step.ELEVATOR};
+
+    /** Pasos del recorrido: el servidor lleva al jugador a su sitio (ver tourArrive) y el cliente lo explica. */
+    public static boolean isTourStep(Step step) {
+        return isTourCardStep(step) || step == Step.WAYSTONE || step == Step.HOME_ZONE || step == Step.ELEVATOR;
+    }
+
+    /** Pasos del recorrido que son solo una explicación: cuentan cuando el cliente termina de mostrar su tarjeta. */
+    public static boolean isTourCardStep(Step step) {
+        return step == Step.BLACKSMITH || step == Step.WARLOCK || step == Step.EXPLORER || step == Step.DRUID
+                || step == Step.OBELISK || step == Step.LOWER_FLOOR || step == Step.ALTAR || step == Step.STORAGE || step == Step.FURNACE
+                || step == Step.DIM_STORAGE || step == Step.HOME_RETURN;
+    }
+
+    /**
+     * Avisos del Lobby: no son pasos del tutorial. Cada uno sale una sola vez, la primera vez que el jugador llega a ese
+     * sitio (lo detecta el cliente y avisa con WelcomeStepPacket). Se guardan en HINTS_TAG con el bit de su paso.
+     * HOME_ZONE: entrar en la Home Zone. BACKPACK_EQUIP: tener una mochila sin ponérsela. BACKPACK_SKINS: abrir la
+     * mochila. ALTAR: entrar en la sala del Summoning Altar. ELEVATOR: subirse al ascensor de arriba. PORTAL_ROOM: bajar a
+     * la Portal Room.
+     */
+    public static final Step[] HINTS = {Step.HOME_ZONE, Step.BACKPACK_EQUIP, Step.BACKPACK_SKINS, Step.ALTAR,
+            Step.ELEVATOR, Step.PORTAL_ROOM};
+    public static final int ALL_HINTS;
+    private static final String HINTS_TAG = "hints";
+
+    public static boolean isHint(Step step) {
+        for (Step hint : HINTS) if (hint == step) return true;
+        return false;
+    }
 
     /**
      * Ascensor del Lobby (bloques de ascensor, p. ej. "Orange Elevator"): tres plantas, la de arriba (y≈112), la
@@ -138,7 +172,7 @@ public final class WelcomeHandler {
         return id != null && (id.getNamespace().startsWith("elevator") || id.getPath().contains("elevator"));
     }
 
-    /** Sala del ascensor de la planta de arriba del Lobby (donde se busca el ascensor para el haz de luz). */
+    /** Sala del ascensor de la planta de arriba del Lobby (el recorrido lleva al jugador encima). */
     public static final net.minecraft.core.BlockPos ELEVATOR_TOP = new net.minecraft.core.BlockPos(0, 112, -38);
 
     /** Planta del ascensor en la que está el jugador (0 arriba, 1 Portal Room, 2 portal), o -1 si no está sobre él. */
@@ -180,15 +214,40 @@ public final class WelcomeHandler {
 
     /** Pasos que detecta el cliente (pantallas que solo existen en el cliente) y avisa con WelcomeStepPacket. */
     public static boolean isClientStep(Step step) {
-        return isGuideStep(step) || step == Step.ENDER_EYES || step == Step.EE_DIMENSION || step == Step.EE_EYE || step == Step.EE_RECIPES
+        return isGuideStep(step) || isTourCardStep(step) || step == Step.ENDER_EYES || step == Step.EE_DIMENSION || step == Step.EE_EYE || step == Step.EE_RECIPES
                 || step == Step.QUEST_LOG || step == Step.DIM_STORAGE_BUTTON || step == Step.ALTAR
                 || step == Step.WAYSTONE_RENAME || step == Step.MATRIX
                 || step == Step.BACKPACK_OPEN || step == Step.BACKPACK_SKINS || step == Step.STORAGE_ROOM;
     }
 
-    /** El cliente avisa de que ha abierto la pantalla de un paso (solo cuenta si es el que toca). */
+    /**
+     * El cliente avisa de que ha abierto la pantalla de un paso (solo cuenta si es el que toca), o de que ya ha mostrado
+     * un aviso del Lobby (se guarda para que no vuelva a salir).
+     */
     public static void completeFromClient(ServerPlayer player, Step step) {
-        if (step == null || !isClientStep(step)) return;
+        if (step == null) return;
+        // El Summoning Altar, la Home Zone y el ascensor son avisos y también paradas del recorrido: si es el paso que
+        // toca, es el paso (los avisos no salen durante el tutorial)
+        if (isHint(step) && currentStep(player) != step) {
+            CompoundTag tag = data(player);
+            tag.putInt(HINTS_TAG, tag.getInt(HINTS_TAG) | step.bit());
+            return;
+        }
+        if (step == Step.WAYSTONE) {
+            // Ya ha visto la tarjeta de la waystone: desde ahora cuenta en cuanto la active (o ya, si estaba activa)
+            if (currentStep(player) != Step.WAYSTONE) return;
+            WAYSTONE_ARMED.add(player.getUUID());
+            if (QuestTriggers.hasActiveWaystoneIn(player, LOBBY)) complete(player, s -> s == Step.WAYSTONE);
+            return;
+        }
+        if (step == Step.HOME_ZONE) {
+            // No ha usado el teletransportador: se le lleva a su Home Zone
+            if (currentStep(player) != Step.HOME_ZONE) return;
+            if (!inHomeZone(player)) teleportHome(player);
+            complete(player, s -> s == Step.HOME_ZONE);
+            return;
+        }
+        if (!isClientStep(step)) return;
         complete(player, current -> current == step);
     }
     public static final int ALL;
@@ -196,6 +255,33 @@ public final class WelcomeHandler {
         int all = 0;
         for (Step step : ORDER) all |= step.bit();
         ALL = all;
+        int hints = 0;
+        for (Step step : HINTS) hints |= step.bit();
+        ALL_HINTS = hints;
+    }
+
+    /**
+     * Avisos del Lobby ya vistos. La primera vez (mundos de antes de los avisos): si ya había terminado o saltado el
+     * tutorial antiguo, que recorría todo el Lobby, se dan todos por vistos; si estaba a mitad, los de los sitios por los
+     * que ya había pasado.
+     */
+    private static int hints(CompoundTag tag) {
+        if (!tag.contains(HINTS_TAG)) {
+            int seen = 0;
+            if (tag.getBoolean(DONE)) {
+                seen = ALL_HINTS;
+            } else {
+                int talked = tag.getInt(TALKED);
+                if ((talked & (Step.HOME_ZONE.bit() | Step.HOME_RETURN.bit())) != 0) seen |= Step.HOME_ZONE.bit();
+                if ((talked & (Step.BACKPACK_EQUIP.bit() | Step.BACKPACK_OPEN.bit())) != 0) seen |= Step.BACKPACK_EQUIP.bit();
+                if ((talked & Step.BACKPACK_SKINS.bit()) != 0) seen |= Step.BACKPACK_SKINS.bit();
+                if ((talked & Step.ALTAR.bit()) != 0) seen |= Step.ALTAR.bit();
+                if ((talked & Step.ELEVATOR.bit()) != 0) seen |= Step.ELEVATOR.bit();
+                if ((talked & (Step.PORTAL_ROOM.bit() | Step.BTE_PORTAL.bit())) != 0) seen |= Step.PORTAL_ROOM.bit();
+            }
+            tag.putInt(HINTS_TAG, seen);
+        }
+        return tag.getInt(HINTS_TAG);
     }
 
     /** Paso que toca ahora (el primero de ORDER sin hacer), o null si ya están todos. */
@@ -216,10 +302,12 @@ public final class WelcomeHandler {
     public static void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         CompoundTag tag = data(player);
+        // Avisos del Lobby: se mandan siempre, también con el tutorial terminado
+        BteMobsMod.sendToClient(new fr.shoqapik.btemobs.packets.WelcomeHintsPacket(hints(tag)), player);
         if (tag.getBoolean(DONE)) return;
         tag.putBoolean(SHOWN, true);
         // Los títulos de bienvenida salen una sola vez: hasta que el jugador los pasa (el cliente avisa al acabar).
-        // Si sale del mundo a mitad, vuelven a salir. Después, al entrar solo se restauran el haz, el "!" y el objetivo.
+        // Si sale del mundo a mitad, vuelven a salir. Después, al entrar solo se restaura el paso que toca.
         int talked = tag.getInt(TALKED);
         // Si se han quitado pasos del orden (dimensiones, Noah de la Portal Room) puede que ya lo tenga todo hecho
         if (talked != 0 && current(talked) == null) {
@@ -228,9 +316,6 @@ public final class WelcomeHandler {
         }
         boolean intro = talked == 0 && !tag.getBoolean(INTRO);
         BteMobsMod.sendToClient(new WelcomePacket(intro, talked, false), player);
-        NPC_POS_SENT.remove(player.getUUID());
-        Step step = current(talked);
-        if (step != null && step.npc != null) sendNpcPos(player, step.npc);
     }
 
     /** Hablar con un NPC del Lobby cuenta para el objetivo (se mira antes de que el NPC procese el clic). */
@@ -243,16 +328,24 @@ public final class WelcomeHandler {
         complete(player, step -> step.npc != null && step.npc == npc.getNpcType() && !isGuideStep(step));
     }
 
-    /** Abrir (clic derecho) el Obelisco de Experiencia o el Crafting Terminal cuenta para su paso. */
+    /**
+     * Abrir (clic derecho) el Obelisco de Experiencia cuenta para su paso (ya no está en el orden). El Crafting
+     * Terminal, el Jumbo Furnace y el Dimensional Storage ya no cuentan al abrirlos: en el recorrido son solo una
+     * explicación y cuentan al pasar su tarjeta.
+     */
     @SubscribeEvent
     public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) {
         if (event.getHand() != InteractionHand.MAIN_HAND) return;
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         ResourceLocation id = ForgeRegistries.BLOCKS.getKey(player.level.getBlockState(event.getPos()).getBlock());
-        if (OBELISK_ID.equals(id)) complete(player, step -> step == Step.OBELISK);
-        else if (CRAFTING_TERMINAL_ID.equals(id)) complete(player, step -> step == Step.STORAGE);
-        else if (isJumboFurnace(id)) complete(player, step -> step == Step.FURNACE);
-        else if (DIM_STORAGE_ID.equals(id)) complete(player, step -> step == Step.DIM_STORAGE);
+        // El Obelisco ahora es una parada del recorrido: cuenta al pasar su tarjeta, no al abrirlo
+        if (OBELISK_ID.equals(id)) complete(player, step -> step == Step.OBELISK && !isTourStep(step));
+    }
+
+    /** Paso que toca ahora al jugador (null si ha terminado). */
+    private static Step currentStep(ServerPlayer player) {
+        CompoundTag tag = data(player);
+        return tag.getBoolean(DONE) ? null : current(tag.getInt(TALKED));
     }
 
     /** Completa el paso que toca si cumple la condición (solo cuenta en orden). */
@@ -266,11 +359,20 @@ public final class WelcomeHandler {
         tag.putInt(TALKED, done);
         tag.putBoolean(INTRO, true);
         boolean finished = current(done) == null;
-        if (finished) tag.putBoolean(DONE, true);
+        if (finished) {
+            tag.putBoolean(DONE, true);
+            WAYSTONE_ARMED.remove(player.getUUID());
+            // El recorrido ya ha pasado por la Home Zone, el Summoning Altar, el ascensor y la Portal Room: sus avisos
+            // no tienen que volver a salir
+            // Tampoco el de la mochila: se le da justo ahora y el aviso salía nada más terminar
+            int seen = hints(tag) | Step.HOME_ZONE.bit() | Step.ALTAR.bit() | Step.ELEVATOR.bit() | Step.PORTAL_ROOM.bit()
+                    | Step.BACKPACK_EQUIP.bit();
+            tag.putInt(HINTS_TAG, seen);
+            BteMobsMod.sendToClient(new fr.shoqapik.btemobs.packets.WelcomeHintsPacket(seen), player);
+            // La mochila ya no tiene paso propio: se da al terminar (si no tiene ninguna) y su aviso explica cómo usarla
+            giveBackpackOnce(player, tag);
+        }
         BteMobsMod.sendToClient(new WelcomePacket(false, done, finished), player);
-        // El haz del NPC siguiente sale ya, aunque esté lejos
-        Step next = current(done);
-        if (!finished && next != null && next.npc != null) sendNpcPos(player, next.npc);
     }
 
     // ------------------------------------------------------------------ Pasos del teletransporte y de la waystone
@@ -299,11 +401,14 @@ public final class WelcomeHandler {
         if (player.tickCount % 10 == 0) {
             CompoundTag tag = data(player);
             Step step = tag.getBoolean(DONE) ? null : current(tag.getInt(TALKED));
-            if (step != null && step.npc != null && player.tickCount % 20 == 0) sendNpcPos(player, step.npc);
             boolean inLobby = player.level.dimension().location().equals(LOBBY_ID);
-            if (step == Step.WAYSTONE && QuestTriggers.hasActiveWaystoneIn(player, LOBBY)) {
-                complete(player, s -> s == Step.WAYSTONE);
-            } else if (step == Step.ELEVATOR && inLobby && elevatorFloor(player) == 0) {
+            if (step == Step.WAYSTONE) {
+                // Solo después de ver su tarjeta (si ya estaba activa, no se salta la explicación)
+                if (WAYSTONE_ARMED.contains(player.getUUID()) && QuestTriggers.hasActiveWaystoneIn(player, LOBBY)) {
+                    complete(player, s -> s == Step.WAYSTONE);
+                }
+            } else if (step == Step.ELEVATOR && inLobby && elevatorFloor(player) >= 1) {
+                // Recorrido: ha bajado con el ascensor a la Portal Room (o más abajo)
                 complete(player, s -> s == Step.ELEVATOR);
             } else if (step == Step.PORTAL_ROOM && inLobby && elevatorFloor(player) == 1) {
                 complete(player, s -> s == Step.PORTAL_ROOM);
@@ -313,7 +418,7 @@ public final class WelcomeHandler {
                 complete(player, s -> s == Step.BACK_TO_PORTAL_ROOM);
             } else if (step == Step.BACKPACK_EQUIP || step == Step.BACKPACK_OPEN || step == Step.BACKPACK_SKINS) {
                 tickBackpack(player, tag, step);
-            } else if (step == Step.HOME_ZONE && inLobby && pos.x > HOME_ZONE_MIN_X) {
+            } else if (step == Step.HOME_ZONE && inHomeZone(player)) {
                 // Ya está en su Home Zone
                 complete(player, s -> s == Step.HOME_ZONE);
             }
@@ -373,8 +478,18 @@ public final class WelcomeHandler {
         return false;
     }
 
+    /** Da una mochila (una sola vez) si no lleva ninguna puesta ni en el inventario. */
+    private static void giveBackpackOnce(ServerPlayer player, CompoundTag tag) {
+        if (tag.getBoolean(BACKPACK_GIVEN)) return;
+        net.minecraft.world.item.ItemStack worn = equippedBackpack(player);
+        if (worn == null || !worn.isEmpty() || hasBackpackItem(player)) return;
+        tag.putBoolean(BACKPACK_GIVEN, true);
+        net.minecraft.world.item.Item item = ForgeRegistries.ITEMS.getValue(BACKPACK_ID);
+        if (item != null) player.getInventory().placeItemBackInInventory(new net.minecraft.world.item.ItemStack(item));
+    }
+
     /**
-     * Pasos de la mochila. Sin Backpacked se dan por hechos. Equiparla cuenta en cuanto la lleva puesta (si ya la
+     * Pasos de la mochila (ya no están en ORDER: se quedan por si se vuelven a usar). Sin Backpacked se dan por hechos. Equiparla cuenta en cuanto la lleva puesta (si ya la
      * llevaba, el paso se salta solo); si no tiene ninguna mochila, se le da una (una sola vez).
      */
     private static void tickBackpack(ServerPlayer player, CompoundTag tag, Step step) {
@@ -393,42 +508,6 @@ public final class WelcomeHandler {
         }
     }
 
-    // ------------------------------------------------------------------ Posición del NPC que toca (haz desde lejos)
-
-    /** Última posición conocida de cada NPC por dimensión (los NPCs del Lobby no se mueven del sitio). */
-    private static final java.util.Map<String, net.minecraft.world.phys.Vec3> NPC_POS = new java.util.HashMap<>();
-    /** Lo último que se ha mandado a cada jugador, para no repetirlo cada segundo. */
-    private static final java.util.Map<java.util.UUID, String> NPC_POS_SENT = new java.util.HashMap<>();
-
-    /**
-     * El cliente solo tiene las entidades que están a unos pocos chunks, así que el haz y el waypoint del NPC no salían
-     * hasta acercarse. El servidor sí lo tiene cargado (está dentro de la distancia de visión): se busca aquí y se le
-     * manda su posición al cliente. Si ahora no está cargado se usa la última posición conocida.
-     */
-    private static void sendNpcPos(ServerPlayer player, BteNpcType type) {
-        net.minecraft.server.level.ServerLevel level = player.getLevel();
-        String dimension = level.dimension().location().toString();
-        String key = dimension + "|" + type.name();
-        net.minecraft.world.phys.Vec3 pos = null;
-        double best = Double.MAX_VALUE;
-        for (net.minecraft.world.entity.Entity entity : level.getAllEntities()) {
-            if (!(entity instanceof BteAbstractEntity npc) || npc.getNpcType() != type || !npc.isAlive()) continue;
-            double dist = npc.distanceToSqr(player);
-            if (dist < best) {
-                best = dist;
-                pos = npc.position();
-            }
-        }
-        if (pos != null) NPC_POS.put(key, pos);
-        else pos = NPC_POS.get(key);
-        if (pos == null) return;
-        String sent = key + "|" + (int) Math.floor(pos.x) + "|" + (int) Math.floor(pos.y) + "|" + (int) Math.floor(pos.z);
-        if (sent.equals(NPC_POS_SENT.get(player.getUUID()))) return;
-        NPC_POS_SENT.put(player.getUUID(), sent);
-        BteMobsMod.sendToClient(new fr.shoqapik.btemobs.packets.WelcomeNpcPosPacket(type, level.dimension().location(),
-                pos.x, pos.y, pos.z), player);
-    }
-
     /** Al reaparecer tras morir no cuenta como teletransporte. */
     @SubscribeEvent
     public static void onWelcomeRespawn(PlayerEvent.PlayerRespawnEvent event) {
@@ -438,7 +517,193 @@ public final class WelcomeHandler {
     @SubscribeEvent
     public static void onWelcomeLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         LAST_POS.remove(event.getEntity().getUUID());
-        NPC_POS_SENT.remove(event.getEntity().getUUID());
+        WAYSTONE_ARMED.remove(event.getEntity().getUUID());
+    }
+
+    // ------------------------------------------------------------------ Recorrido (teletransportes)
+
+    /** Jugadores que ya han visto la tarjeta de la waystone: su paso cuenta en cuanto la activen. */
+    private static final java.util.Set<java.util.UUID> WAYSTONE_ARMED = new java.util.HashSet<>();
+
+    /** Teletransportador a la Home Zone del Lobby (Simple Teleporters), y a dónde lleva si no se puede leer su cristal. */
+    private static final net.minecraft.core.BlockPos HOME_TELEPORTER = new net.minecraft.core.BlockPos(-33, 111, -4);
+    private static final double HOME_X = 5000.5D, HOME_Y = 1.0D, HOME_Z = 0.5D;
+    private static final float HOME_YAW = 52.84F;
+
+    /**
+     * Posición de los NPCs en el Lobby, por si el NPC no está cargado al llegar a su paso (su entidad se busca siempre
+     * primero, por si se ha movido).
+     */
+    private static final java.util.Map<BteNpcType, net.minecraft.world.phys.Vec3> NPC_HOME = java.util.Map.of(
+            BteNpcType.BLACKSMITH, new net.minecraft.world.phys.Vec3(62.5D, 134.0D, 0.5D),
+            BteNpcType.WARLOCK, new net.minecraft.world.phys.Vec3(-62.5D, 134.0D, 0.5D),
+            BteNpcType.EXPLORER, new net.minecraft.world.phys.Vec3(3.5D, 133.0D, -69.5D),
+            BteNpcType.DRUID, new net.minecraft.world.phys.Vec3(-2.5D, 129.0D, 53.5D));
+
+    /** Sitio al que se lleva al jugador: posición de los pies y hacia dónde mira. */
+    private record Stop(net.minecraft.server.level.ServerLevel level, double x, double y, double z, float yaw, float pitch) {}
+
+    public static boolean inHomeZone(ServerPlayer player) {
+        return player.level.dimension().location().equals(LOBBY_ID) && player.getX() > HOME_ZONE_MIN_X;
+    }
+
+    /**
+     * El cliente va a explicar este paso del recorrido: se lleva al jugador a su sitio. Solo si es el paso que toca
+     * (al volver a entrar al mundo a mitad del recorrido, se le vuelve a llevar).
+     */
+    public static void tourArrive(ServerPlayer player, Step step) {
+        if (step == null || !isTourStep(step) || currentStep(player) != step) return;
+        Stop stop = stopFor(player, step);
+        if (stop == null) return;
+        player.stopRiding();
+        player.teleportTo(stop.level(), stop.x(), stop.y(), stop.z(), stop.yaw(), stop.pitch());
+        player.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+        player.fallDistance = 0.0F;
+        // No cuenta como el teletransporte del botón del inventario
+        LAST_POS.put(player.getUUID(), player.position());
+    }
+
+    /**
+     * Sitio de cada paso del recorrido. Las salas: donde se queda el jugador y lo que tiene que tener delante (el
+     * Summoning Altar, el Crafting Terminal...). Los NPCs: delante de ellos, mirándoles. La Home Zone: donde esté.
+     */
+    private static Stop stopFor(ServerPlayer player, Step step) {
+        net.minecraft.server.level.ServerLevel lobby = player.server.getLevel(LOBBY);
+        if (lobby == null) return null;
+        return switch (step) {
+            case BLACKSMITH, WARLOCK, EXPLORER, DRUID -> npcStop(lobby, player, step.npc);
+            // Planta de las salas: en el centro, mirando hacia el Summoning Altar (la primera que se visita)
+            // Obelisco de Experiencia, junto a Noah
+            case OBELISK -> roomStop(lobby, -63, 136, 7, -62.5D, 137.5D, 9.5D);
+            case LOWER_FLOOR -> roomStop(lobby, 0, 116, 0, 33.5D, 116.6D, 0.5D);
+            case ALTAR -> roomStop(lobby, 31, 114, 0, 33.5D, 115.5D, 0.5D);
+            case STORAGE -> roomStop(lobby, 0, 112, 30, 0.5D, 113.5D, 32.5D);
+            case FURNACE -> roomStop(lobby, -7, 112, 29, -11.5D, 113.5D, 29.5D);
+            case DIM_STORAGE -> roomStop(lobby, 4, 112, 29, 8.5D, 113.5D, 29.5D);
+            case WAYSTONE -> roomStop(lobby, -33, 111, 1, -32.5D, 112.0D, 4.5D);
+            case HOME_ZONE -> roomStop(lobby, -33, 111, -2, -32.5D, 111.3D, -3.5D);
+            // Encima del ascensor, mirando hacia el Lobby
+            case ELEVATOR -> roomStop(lobby, 0, 112, -33, 0.5D, 110.0D, -20.5D);
+            default -> null;
+        };
+    }
+
+    /** En (x, y, z) o lo más cerca posible en vertical (por si el suelo es una losa), mirando a (lx, ly, lz). */
+    private static Stop roomStop(net.minecraft.server.level.ServerLevel level, int x, int y, int z, double lx, double ly, double lz) {
+        Double feet = null;
+        for (int dy : new int[]{0, 1, -1, 2, -2, 3}) {
+            feet = floorAt(level, new net.minecraft.core.BlockPos(x, y + dy, z));
+            if (feet != null) break;
+        }
+        double fy = feet != null ? feet : y;
+        return looking(level, x + 0.5D, fy, z + 0.5D, lx, ly, lz);
+    }
+
+    /**
+     * Delante del NPC, a unos 3 bloques y mirándole: primero por el lado que da al centro del Lobby (donde está su
+     * mostrador), después por el resto. Tiene que haber suelo, sitio para el jugador y que se le vea.
+     */
+    private static Stop npcStop(net.minecraft.server.level.ServerLevel level, ServerPlayer player, BteNpcType type) {
+        net.minecraft.world.phys.Vec3 npc = null;
+        double best = Double.MAX_VALUE;
+        net.minecraft.world.phys.Vec3 home = NPC_HOME.get(type);
+        for (net.minecraft.world.entity.Entity entity : level.getAllEntities()) {
+            if (!(entity instanceof BteAbstractEntity e) || e.getNpcType() != type || !e.isAlive()) continue;
+            double d = home != null ? e.position().distanceToSqr(home) : 0.0D;
+            if (d < best) {
+                best = d;
+                npc = e.position();
+            }
+        }
+        if (npc == null) npc = home;
+        if (npc == null) return null;
+        double eyeY = npc.y + 1.6D;
+        // Direcciones: hacia el centro del Lobby, y después las demás alrededor
+        double base = Math.atan2(-npc.z, -npc.x);
+        double[] turns = {0, 1, -1, 2, -2, 3, -3, 4};
+        double[] distances = {3.0D, 2.5D, 3.5D, 2.0D, 4.0D};
+        Stop fallback = null;
+        for (double turn : turns) {
+            double angle = base + turn * Math.PI / 4.0D;
+            for (double dist : distances) {
+                double cx = npc.x + Math.cos(angle) * dist, cz = npc.z + Math.sin(angle) * dist;
+                int bx = net.minecraft.util.Mth.floor(cx), bz = net.minecraft.util.Mth.floor(cz);
+                for (int dy = 2; dy >= -4; dy--) {
+                    Double feet = floorAt(level, new net.minecraft.core.BlockPos(bx, net.minecraft.util.Mth.floor(npc.y) + dy, bz));
+                    if (feet == null) continue;
+                    Stop stop = looking(level, bx + 0.5D, feet, bz + 0.5D, npc.x, eyeY, npc.z);
+                    if (fallback == null) fallback = stop;
+                    net.minecraft.world.phys.Vec3 eye = new net.minecraft.world.phys.Vec3(bx + 0.5D, feet + 1.62D, bz + 0.5D);
+                    net.minecraft.world.phys.Vec3 to = new net.minecraft.world.phys.Vec3(npc.x, eyeY, npc.z);
+                    net.minecraft.world.phys.HitResult hit = level.clip(new net.minecraft.world.level.ClipContext(eye, to,
+                            net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, player));
+                    if (hit.getType() == net.minecraft.world.phys.HitResult.Type.MISS) return stop;
+                    break;
+                }
+            }
+        }
+        return fallback != null ? fallback : looking(level, npc.x, npc.y, npc.z + 2.0D, npc.x, eyeY, npc.z);
+    }
+
+    /**
+     * Altura de los pies si el jugador cabe con los pies en ese bloque: el bloque y el de encima sin colisión, y suelo
+     * debajo (se usa la parte de arriba de su forma: una losa deja los pies a media altura). null si no cabe.
+     */
+    private static Double floorAt(net.minecraft.server.level.ServerLevel level, net.minecraft.core.BlockPos feet) {
+        if (!level.getBlockState(feet).getCollisionShape(level, feet).isEmpty()) return null;
+        if (!level.getBlockState(feet.above()).getCollisionShape(level, feet.above()).isEmpty()) return null;
+        net.minecraft.core.BlockPos below = feet.below();
+        net.minecraft.world.phys.shapes.VoxelShape shape = level.getBlockState(below).getCollisionShape(level, below);
+        if (shape.isEmpty()) return null;
+        return below.getY() + shape.max(net.minecraft.core.Direction.Axis.Y);
+    }
+
+    /** Parada en (x, y, z) mirando hacia (lx, ly, lz) desde los ojos del jugador. */
+    private static Stop looking(net.minecraft.server.level.ServerLevel level, double x, double y, double z, double lx, double ly, double lz) {
+        double dx = lx - x, dy = ly - (y + 1.62D), dz = lz - z;
+        double h = Math.sqrt(dx * dx + dz * dz);
+        float yaw = (float) (net.minecraft.util.Mth.atan2(dz, dx) * (180.0D / Math.PI)) - 90.0F;
+        float pitch = (float) (-(net.minecraft.util.Mth.atan2(dy, h) * (180.0D / Math.PI)));
+        return new Stop(level, x, y, z, net.minecraft.util.Mth.wrapDegrees(yaw), pitch);
+    }
+
+    /**
+     * Lleva al jugador a su Home Zone como el teletransportador del Lobby: al destino de su cristal (Simple Teleporters
+     * guarda dim, x, y, z y direction en el cristal), o a la Home Zone de siempre si no se puede leer.
+     */
+    private static void teleportHome(ServerPlayer player) {
+        net.minecraft.server.level.ServerLevel lobby = player.server.getLevel(LOBBY);
+        if (lobby == null) return;
+        net.minecraft.server.level.ServerLevel level = lobby;
+        double x = HOME_X, y = HOME_Y, z = HOME_Z;
+        float yaw = HOME_YAW;
+        try {
+            net.minecraft.world.level.block.entity.BlockEntity be = lobby.getBlockEntity(HOME_TELEPORTER);
+            if (be != null) {
+                net.minecraft.nbt.ListTag items = be.saveWithoutMetadata().getList("Items", net.minecraft.nbt.Tag.TAG_COMPOUND);
+                if (!items.isEmpty()) {
+                    CompoundTag crystal = items.getCompound(0).getCompound("tag");
+                    if (crystal.contains("x") && crystal.contains("dim")) {
+                        net.minecraft.server.level.ServerLevel target = player.server.getLevel(net.minecraft.resources.ResourceKey.create(
+                                net.minecraft.core.Registry.DIMENSION_REGISTRY, new ResourceLocation(crystal.getString("dim"))));
+                        if (target != null) {
+                            level = target;
+                            x = crystal.getInt("x") + 0.5D;
+                            y = crystal.getInt("y");
+                            z = crystal.getInt("z") + 0.5D;
+                            yaw = crystal.getFloat("direction");
+                        }
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Se usa la Home Zone de siempre
+        }
+        player.stopRiding();
+        player.teleportTo(level, x, y, z, yaw, 0.0F);
+        player.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+        player.fallDistance = 0.0F;
+        LAST_POS.put(player.getUUID(), player.position());
     }
 
     /** El cliente ha terminado de mostrar los títulos de bienvenida. */
@@ -452,6 +717,10 @@ public final class WelcomeHandler {
         tag.putBoolean(SHOWN, true);
         tag.putInt(TALKED, ALL);
         tag.putBoolean(DONE, true);
+        // Quien salta el tutorial ya conoce el Lobby: tampoco le salen los avisos
+        tag.putInt(HINTS_TAG, ALL_HINTS);
+        BteMobsMod.sendToClient(new fr.shoqapik.btemobs.packets.WelcomeHintsPacket(ALL_HINTS), player);
+        giveBackpackOnce(player, tag);
     }
 
     /** Debug: vuelve a empezar la bienvenida del jugador (títulos incluidos). */
@@ -461,6 +730,9 @@ public final class WelcomeHandler {
         tag.putInt(TALKED, 0);
         tag.putBoolean(DONE, false);
         tag.putBoolean(INTRO, false);
+        tag.putInt(HINTS_TAG, 0);
+        WAYSTONE_ARMED.remove(player.getUUID());
+        BteMobsMod.sendToClient(new fr.shoqapik.btemobs.packets.WelcomeHintsPacket(0), player);
         BteMobsMod.sendToClient(new WelcomePacket(true, 0, false), player);
     }
 }

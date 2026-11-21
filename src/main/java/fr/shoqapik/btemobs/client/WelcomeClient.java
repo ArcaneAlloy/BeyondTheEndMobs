@@ -3,7 +3,6 @@ package fr.shoqapik.btemobs.client;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import fr.shoqapik.btemobs.BteMobsMod;
-import fr.shoqapik.btemobs.entity.BteAbstractEntity;
 import fr.shoqapik.btemobs.client.gui.QuestLogScreen;
 import fr.shoqapik.btemobs.packets.WelcomeStepPacket;
 import net.minecraft.client.gui.GuiComponent;
@@ -18,11 +17,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraftforge.registries.ForgeRegistries;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.blockentity.BeaconRenderer;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
 import fr.shoqapik.btemobs.client.gui.QuestReadyToast;
 import fr.shoqapik.btemobs.entity.BteNpcType;
 import fr.shoqapik.btemobs.packets.WelcomePacket;
@@ -61,7 +56,7 @@ public final class WelcomeClient {
             new ResourceLocation(BteMobsMod.MODID, "textures/gui/quest_log/ender_eyes.png");
 
     /** Títulos de la bienvenida: gui.bte_mobs.welcome.<clave>.title / .subtitle */
-    private static final String[] INTRO_CARDS = {"1", "2", "3"};
+    private static final String[] INTRO_CARDS = {"1", "2"};
     /** Título que explica el Obelisco de Experiencia (al llegar a ese paso). */
     private static final String[] OBELISK_CARDS = {"obelisk"};
     /** Título que explica el botón "Teleport to The Forgotten Realm". */
@@ -77,6 +72,64 @@ public final class WelcomeClient {
     private static final String[] NOAH_GUIDE = {"noah_1", "noah_2", "noah_3", "noah_4",
             "noah_5", "noah_6", "noah_7", "noah_10", "noah_8", "noah_9"};
     private static final String[] ORIANA_GUIDE = {"oriana_1", "oriana_2", "oriana_3", "oriana_4", "oriana_5", "oriana_6"};
+    /**
+     * Guías cortas: las que salen durante el tutorial (lo imprescindible para empezar). Las completas se siguen viendo
+     * después con el botón de guía del diálogo de cada NPC.
+     */
+    private static final String[] ANNA_TUTORIAL = {"anna_1", "anna_t2", "anna_t3"};
+    private static final String[] ANTONIO_TUTORIAL = {"antonio_1", "antonio_t2"};
+    private static final String[] NOAH_TUTORIAL = {"noah_1", "noah_t2", "obelisk"};
+    private static final String[] ORIANA_TUTORIAL = {"oriana_1", "oriana_t2"};
+    /** Tarjetas de las guías cortas que usan la imagen de otra tarjeta (textures/gui/guide/<imagen>.png). */
+    private static final java.util.Map<String, String> CARD_IMAGE_OF = java.util.Map.of(
+            "anna_t2", "anna_4",
+            "anna_t3", "anna_7",
+            "antonio_t2", "antonio_4",
+            "noah_t2", "noah_5",
+            "oriana_t2", "oriana_5",
+            // Recorrido: la tarjeta de cada NPC lleva su retrato
+            "tour_anna", "anna_1",
+            "tour_noah", "noah_1",
+            "tour_antonio", "antonio_1",
+            "tour_oriana", "oriana_1");
+
+    /** Tarjetas de cada parada del recorrido (WelcomeHandler.isTourStep). */
+    private static String[] tourCards(WelcomeHandler.Step step) {
+        return switch (step) {
+            case BLACKSMITH -> new String[]{"tour_anna"};
+            case WARLOCK -> new String[]{"tour_noah"};
+            case OBELISK -> new String[]{"tour_obelisk"};
+            case EXPLORER -> new String[]{"tour_antonio"};
+            case DRUID -> new String[]{"tour_oriana"};
+            case LOWER_FLOOR -> new String[]{"tour_lower_floor"};
+            case ALTAR -> new String[]{"tour_altar"};
+            case STORAGE -> new String[]{"tour_storage"};
+            case FURNACE -> new String[]{"tour_furnace"};
+            case DIM_STORAGE -> new String[]{"tour_dim_storage"};
+            case WAYSTONE -> new String[]{"tour_waystone"};
+            case HOME_ZONE -> new String[]{"tour_teleporter"};
+            case HOME_RETURN -> new String[]{"tour_home_zone"};
+            case ELEVATOR -> new String[]{"tour_elevator"};
+            default -> new String[0];
+        };
+    }
+
+    /** Tarjetas del final del tutorial (al bajar con el ascensor a la Portal Room). */
+    private static final String[] FINAL_CARDS = {"tour_portal_room", "all_set"};
+    /** Ticks antes de la tarjeta de cada parada (tras el teletransporte, para que se carguen los chunks). */
+    private static final int TOUR_DELAY = 20;
+    /** Parada cuyas tarjetas se están mostrando: al pasarlas, el paso cuenta (o empieza su acción). */
+    private static WelcomeHandler.Step tourCardsStep = null;
+    /** Parada a la que volver si el jugador abre la guía completa de un NPC en mitad de su tarjeta. */
+    private static WelcomeHandler.Step resumeTour = null;
+    /** Teletransportador: ticks que se le dejan para usarlo él antes de llevarle a la Home Zone (-1 = no cuenta). */
+    private static int homeWait = -1;
+    private static final int HOME_WAIT_TICKS = 200;
+
+    /** Imagen de una tarjeta (la suya o la de otra tarjeta). */
+    private static String cardImage(String card) {
+        return CARD_IMAGE_OF.getOrDefault(card, card);
+    }
     private static final java.util.Map<String, int[]> CARD_IMAGES = java.util.Map.ofEntries(
             java.util.Map.entry("anna_1", new int[]{224, 224}),
             java.util.Map.entry("anna_2", new int[]{640, 128}),
@@ -105,7 +158,7 @@ public final class WelcomeClient {
             java.util.Map.entry("oriana_4", new int[]{480, 546}),
             java.util.Map.entry("oriana_5", new int[]{640, 297}),
             java.util.Map.entry("oriana_6", new int[]{640, 323}));
-    /** Al acabar la guía del NPC se anuncia el paso siguiente (aviso, haz y "!"). */
+    /** Al acabar la guía del NPC se anuncia el paso siguiente (aviso y "!"). */
     private static boolean announceAfterCards = false;
     /** Al acabar los títulos del último paso sale el aviso de tutorial terminado. */
     private static boolean doneAfterCards = false;
@@ -113,10 +166,7 @@ public final class WelcomeClient {
     private static boolean introSequence = false;
     /** Al recordar el paso actual (volver a entrar al mundo) solo sale el aviso, sin títulos. */
     private static boolean suppressCards = false;
-    /** Último sitio marcado con el haz (y cuándo): el waypoint de Xaero se pone ahí. */
-    static Vec3 beamTarget = null;
-    static long beamTargetTime = -1000L;
-    /** Títulos que se están mostrando, ticks de espera antes del primero y si ocultan el haz mientras salen. */
+    /** Títulos que se están mostrando, ticks de espera antes del primero y si ocultan el objetivo ("!") mientras salen. */
     private static String[] cards = INTRO_CARDS;
     private static int cardsDelay = 50;
     private static boolean cardsHideTarget = true;
@@ -150,8 +200,8 @@ public final class WelcomeClient {
     private static int introTick = -1;
 
     /**
-     * Paso completado a la espera de mostrarse: el aviso "Siguiente" (o el final) y el cambio del haz de luz al
-     * siguiente NPC salen cuando el jugador termina de hablar con el NPC (al cerrar su diálogo), no al hacer clic.
+     * Paso completado a la espera de mostrarse: el aviso "Siguiente" (o el final) sale
+     * cuando el jugador termina de hablar con el NPC (al cerrar su diálogo), no al hacer clic.
      */
     private static boolean revealPending = false;
     private static int pendingTalked = 0;
@@ -164,6 +214,24 @@ public final class WelcomeClient {
 
     public static void handle(WelcomePacket msg) {
         boolean advanced = active && !msg.intro && (msg.talked & ~talked) != 0;
+        if (advanced && isTourBits(msg.talked & ~talked)) {
+            // Recorrido: la parada siguiente sale ya (con su teletransporte), sin esperar a que se cierren pantallas
+            talked = msg.talked;
+            revealPending = false;
+            tourCardsStep = null;
+            homeWait = -1;
+            if (msg.done) {
+                // Última parada (Portal Room): sus tarjetas y, al pasarlas, el aviso final
+                active = false;
+                stepHint = null;
+                cardPrefix = null;
+                startCards(FINAL_CARDS, 10, false);
+                doneAfterCards = true;
+            } else {
+                announceNext(Minecraft.getInstance());
+            }
+            return;
+        }
         // Pasos dentro del menú de Ojos de Ender: se siguen sin cerrarlo (la guía sale encima del propio menú)
         if (advanced && !msg.done && isInGuiStep(WelcomeHandler.current(msg.talked))) {
             talked = msg.talked;
@@ -196,6 +264,83 @@ public final class WelcomeClient {
         }
     }
 
+    /** ¿Alguno de estos pasos es una parada del recorrido? */
+    private static boolean isTourBits(int bits) {
+        for (WelcomeHandler.Step step : WelcomeHandler.Step.values()) {
+            if ((bits & step.bit()) != 0 && WelcomeHandler.isTourStep(step)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Parada del recorrido: el servidor lleva al jugador a su sitio (teleport = false si ya está allí) y sale su tarjeta.
+     * Las tarjetas salen siempre, también al volver a entrar al mundo: los pasos de solo tarjeta cuentan al pasarlas.
+     */
+    private static void startTourStop(Minecraft mc, WelcomeHandler.Step step, boolean teleport) {
+        if (teleport) BteMobsMod.sendToServer(new fr.shoqapik.btemobs.packets.WelcomeTourPacket(step));
+        Component sneak = mc.options.keyShift.getTranslatedKeyMessage();
+        Component use = mc.options.keyUse.getTranslatedKeyMessage();
+        // Pasos con algo que hacer después de la tarjeta: su aviso arriba (sale al pasar la tarjeta)
+        if (step == WelcomeHandler.Step.WAYSTONE) {
+            Item item = ForgeRegistries.ITEMS.getValue(new ResourceLocation("waystones", "waystone"));
+            addStepToast(step, new QuestReadyToast(
+                    Component.translatable("toast.bte_mobs.welcome_next"),
+                    Component.translatable("toast.bte_mobs.welcome_next.waystone"),
+                    item != null && item != Items.AIR ? new ItemStack(item) : new ItemStack(Items.LODESTONE)));
+            CARD_ARGS.put("tour_waystone", new Object[]{use, sneak, use});
+        } else if (step == WelcomeHandler.Step.HOME_ZONE) {
+            addStepToast(step, new QuestReadyToast(
+                    Component.translatable("toast.bte_mobs.welcome_next.teleporter"),
+                    Component.translatable("toast.bte_mobs.welcome_next.teleporter.desc", sneak),
+                    teleporterIcon()));
+            CARD_ARGS.put("tour_teleporter", new Object[]{sneak});
+        } else if (step == WelcomeHandler.Step.ELEVATOR) {
+            addStepToast(step, new QuestReadyToast(
+                    Component.translatable("toast.bte_mobs.welcome_next.elevator_down", sneak),
+                    Component.translatable("toast.bte_mobs.welcome_next.portal_room"),
+                    new ItemStack(Items.ENDER_PEARL)));
+            CARD_ARGS.put("tour_elevator", new Object[]{sneak, mc.options.keyJump.getTranslatedKeyMessage()});
+        } else if (step == WelcomeHandler.Step.HOME_RETURN) {
+            CARD_ARGS.put("tour_home_zone", new Object[]{mc.options.keyInventory.getTranslatedKeyMessage()});
+        }
+        tourCardsStep = step;
+        homeWait = -1;
+        cardPrefix = null;
+        boolean suppressed = suppressCards;
+        suppressCards = false;
+        startCards(tourCards(step), TOUR_DELAY, false);
+        suppressCards = suppressed;
+        if (teleport && step != WelcomeHandler.Step.HOME_RETURN) {
+            mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.ENDERMAN_TELEPORT, 1.0F, 0.6F));
+        }
+    }
+
+    /** Ha pasado la tarjeta de una parada: los de solo tarjeta cuentan; los demás empiezan su acción. */
+    private static void onTourCardsDone(WelcomeHandler.Step step) {
+        if (!active || revealPending || WelcomeHandler.current(talked) != step) return;
+        if (WelcomeHandler.isTourCardStep(step) || step == WelcomeHandler.Step.WAYSTONE) {
+            // La waystone: desde ahora cuenta en cuanto la active
+            BteMobsMod.sendToServer(new WelcomeStepPacket(step));
+        } else if (step == WelcomeHandler.Step.HOME_ZONE) {
+            // Unos segundos para que use él el teletransportador; si no, se le lleva
+            homeWait = HOME_WAIT_TICKS;
+        }
+    }
+
+    /** Teletransportador: si no lo ha usado a tiempo, se avisa al servidor para que le lleve a su Home Zone. */
+    private static void tickHomeWait(Minecraft mc) {
+        if (homeWait < 0) return;
+        if (!active || revealPending || WelcomeHandler.current(talked) != WelcomeHandler.Step.HOME_ZONE) {
+            homeWait = -1;
+            return;
+        }
+        if (mc.player == null || mc.screen != null || mc.isPaused()) return;
+        if (--homeWait <= 0) {
+            homeWait = -1;
+            BteMobsMod.sendToServer(new WelcomeStepPacket(WelcomeHandler.Step.HOME_ZONE));
+        }
+    }
+
     /** Argumentos de los subtítulos por título (p. ej. las teclas del ascensor). */
     private static final java.util.Map<String, Object[]> CARD_ARGS = new java.util.HashMap<>();
     /** Títulos del paso recién completado: salen delante de los del paso siguiente. */
@@ -221,43 +366,103 @@ public final class WelcomeClient {
         phaseTick = 0;
     }
 
-    /**
-     * Waypoint temporal de Xaero's Minimap / World Map en el sitio al que manda el haz, con el nombre del sitio.
-     * Se quita en cuanto no hay haz (paso dentro de un menú, títulos en pantalla, tutorial terminado...).
-     */
-    private static void tickWaypoint(Minecraft mc) {
-        if (mc.level == null || mc.player == null || mc.player.tickCount % 10 != 0) return;
-        WelcomeHandler.Step target = active ? currentTarget() : null;
-        if (target == null || beamTarget == null || mc.level.getGameTime() - beamTargetTime > 40) {
-            XaeroWaypoints.clear();
-            return;
-        }
-        Component name = target.npc != null
-                ? Component.translatable("entity.bte_mobs." + target.npc.name().toLowerCase(java.util.Locale.ROOT))
-                : Component.translatable("gui.bte_mobs.welcome.step." + target.name().toLowerCase(java.util.Locale.ROOT));
-        XaeroWaypoints.show(name.getString(), Mth.floor(beamTarget.x), Mth.floor(beamTarget.y), Mth.floor(beamTarget.z),
-                target.npc != null ? "AQUA" : "GOLD");
+    // ------------------------------------------------------------------ Avisos del Lobby (la primera vez en cada sitio)
+
+    /** Avisos ya vistos (bits de WelcomeHandler.Step, ver WelcomeHandler.HINTS); -1 = aún no lo ha mandado el servidor. */
+    private static int hintsSeen = -1;
+    /** Aviso pendiente de mostrar al cerrar la pantalla (la mochila se explica al cerrarla). */
+    private static WelcomeHandler.Step hintQueued = null;
+
+    public static void setHintsSeen(int seen) {
+        hintsSeen = seen;
+        hintQueued = null;
     }
 
-    /** Paso del Summoning Altar: cuenta al acercarse al altar (entrar en su sala). */
-    private static void tickAltar(Minecraft mc) {
-        WelcomeHandler.Step target = currentTarget();
-        boolean altar = target == WelcomeHandler.Step.ALTAR, storageRoom = target == WelcomeHandler.Step.STORAGE_ROOM;
-        if ((!altar && !storageRoom) || revealPending) {
-            altarSent = false;
+    private static boolean hintPending(WelcomeHandler.Step step) {
+        return hintsSeen >= 0 && (hintsSeen & step.bit()) == 0;
+    }
+
+    /** Muestra el aviso (títulos en el centro) y avisa al servidor para que no vuelva a salir. */
+    private static void showHint(Minecraft mc, WelcomeHandler.Step step) {
+        hintsSeen |= step.bit();
+        BteMobsMod.sendToServer(new WelcomeStepPacket(step));
+        String[] keys;
+        switch (step) {
+            case HOME_ZONE -> keys = new String[]{"home_zone_info", "home_return"};
+            case BACKPACK_EQUIP -> {
+                CARD_ARGS.put("backpack_equip", new Object[]{mc.options.keyUse.getTranslatedKeyMessage()});
+                CARD_ARGS.put("backpack_open", new Object[]{backpackKey()});
+                keys = new String[]{"backpack_equip", "backpack_open"};
+            }
+            case BACKPACK_SKINS -> keys = new String[]{"backpack_skins_info"};
+            case ALTAR -> keys = new String[]{"altar", "altar_apples"};
+            case ELEVATOR -> {
+                CARD_ARGS.put("elevator", new Object[]{mc.options.keyShift.getTranslatedKeyMessage(),
+                        mc.options.keyJump.getTranslatedKeyMessage()});
+                keys = new String[]{"elevator"};
+            }
+            case PORTAL_ROOM -> keys = new String[]{"portal_room", "bte_portal"};
+            default -> keys = new String[0];
+        }
+        cardPrefix = null;
+        startCards(keys, 10, false);
+    }
+
+    /**
+     * Cada medio segundo mira si el jugador ha llegado a un sitio con aviso pendiente. Nunca encima de otros títulos, de
+     * una guía o mientras se espera a anunciar un paso del tutorial.
+     */
+    private static void tickHints(Minecraft mc) {
+        if (hintsSeen < 0 || (hintsSeen & WelcomeHandler.ALL_HINTS) == WelcomeHandler.ALL_HINTS) return;
+        if (mc.player == null || mc.level == null || mc.screen != null || mc.player.tickCount % 10 != 0) return;
+        if (introTick >= 0 || guideNpc != null || revealPending) return;
+        // Durante el tutorial no: el recorrido ya explica cada sitio (al terminarlo, el servidor los da por vistos)
+        if (active) return;
+        if (hintQueued != null) {
+            WelcomeHandler.Step step = hintQueued;
+            hintQueued = null;
+            if (hintPending(step)) showHint(mc, step);
             return;
         }
-        if (altarSent || mc.level == null || mc.player == null || mc.player.tickCount % 10 != 0) return;
-        // Storage Room: cuenta al entrar en la sala (cerca del Crafting Terminal)
-        BlockPos pos = altar
-                ? findNearestBlockEntity(mc.level, mc.level.getGameTime(), ALTAR_KEY, WelcomeHandler::isAltar)
-                : findTerminal(mc.level, mc.level.getGameTime());
-        if (pos == null) return;
-        double radiusSqr = altar ? ALTAR_ROOM_RADIUS_SQR : STORAGE_ROOM_RADIUS_SQR;
-        if (mc.player.position().distanceToSqr(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D) <= radiusSqr) {
-            altarSent = true;
-            BteMobsMod.sendToServer(new WelcomeStepPacket(target));
+        boolean inLobby = mc.level.dimension().location().equals(LOBBY_ID);
+        Vec3 pos = mc.player.position();
+        if (inLobby && hintPending(WelcomeHandler.Step.HOME_ZONE) && pos.x > WelcomeHandler.HOME_ZONE_MIN_X) {
+            showHint(mc, WelcomeHandler.Step.HOME_ZONE);
+            return;
         }
+        if (inLobby && (hintPending(WelcomeHandler.Step.ELEVATOR) || hintPending(WelcomeHandler.Step.PORTAL_ROOM))) {
+            BlockPos below = new BlockPos(pos.x, pos.y - 0.2D, pos.z);
+            if (WelcomeHandler.isElevator(blockId(mc.level, below))) {
+                if (pos.y >= 100 && hintPending(WelcomeHandler.Step.ELEVATOR)) {
+                    showHint(mc, WelcomeHandler.Step.ELEVATOR);
+                    return;
+                }
+                if (pos.y >= 67 && pos.y < 100 && hintPending(WelcomeHandler.Step.PORTAL_ROOM)) {
+                    showHint(mc, WelcomeHandler.Step.PORTAL_ROOM);
+                    return;
+                }
+            }
+        }
+        if (hintPending(WelcomeHandler.Step.ALTAR)) {
+            BlockPos altar = findNearestBlockEntity(mc.level, mc.level.getGameTime(), ALTAR_KEY, WelcomeHandler::isAltar);
+            if (altar != null && pos.distanceToSqr(altar.getX() + 0.5D, altar.getY(), altar.getZ() + 0.5D) <= ALTAR_ROOM_RADIUS_SQR) {
+                showHint(mc, WelcomeHandler.Step.ALTAR);
+                return;
+            }
+        }
+        if (hintPending(WelcomeHandler.Step.BACKPACK_EQUIP) && hasBackpackInInventory(mc)) {
+            showHint(mc, WelcomeHandler.Step.BACKPACK_EQUIP);
+        }
+    }
+
+    /** ¿Lleva una mochila de Backpacked en el inventario (sin ponérsela)? */
+    private static boolean hasBackpackInInventory(Minecraft mc) {
+        Item backpack = ForgeRegistries.ITEMS.getValue(new ResourceLocation("backpacked", "backpack"));
+        if (backpack == null || backpack == Items.AIR) return false;
+        for (int i = 0; i < mc.player.getInventory().getContainerSize(); i++) {
+            if (mc.player.getInventory().getItem(i).is(backpack)) return true;
+        }
+        return false;
     }
 
     private static void tickReveal(Minecraft mc) {
@@ -289,21 +494,6 @@ public final class WelcomeClient {
 
     // ------------------------------------------------------------------ Posición de los NPCs lejanos
 
-    /** Posición de cada NPC que manda el servidor (dimensión y punto), para el haz cuando el NPC aún no está cargado aquí. */
-    private static final java.util.Map<BteNpcType, ResourceLocation> NPC_DIM = new java.util.EnumMap<>(BteNpcType.class);
-    private static final java.util.Map<BteNpcType, Vec3> NPC_POS = new java.util.EnumMap<>(BteNpcType.class);
-
-    public static void setNpcPos(BteNpcType npc, ResourceLocation dimension, double x, double y, double z) {
-        NPC_DIM.put(npc, dimension);
-        NPC_POS.put(npc, new Vec3(x, y, z));
-    }
-
-    /** Posición del NPC que ha mandado el servidor, si está en la dimensión en la que está el jugador. */
-    private static Vec3 remoteNpcPos(ClientLevel level, BteNpcType npc) {
-        Vec3 pos = NPC_POS.get(npc);
-        return pos != null && level.dimension().location().equals(NPC_DIM.get(npc)) ? pos : null;
-    }
-
     // ------------------------------------------------------------------ Guías de los NPCs (botón de su diálogo)
 
     /** NPC cuya guía se está mostrando (null si no hay), y si es la del paso del tutorial que toca. */
@@ -322,6 +512,17 @@ public final class WelcomeClient {
         };
     }
 
+    /** Guía corta del NPC (la del tutorial). */
+    private static String[] tutorialGuideFor(BteNpcType npc) {
+        return switch (npc) {
+            case BLACKSMITH -> ANNA_TUTORIAL;
+            case EXPLORER -> ANTONIO_TUTORIAL;
+            case WARLOCK -> NOAH_TUTORIAL;
+            case DRUID -> ORIANA_TUTORIAL;
+            default -> guideFor(npc);
+        };
+    }
+
     public static boolean hasGuide(BteNpcType npc) {
         return guideFor(npc) != null;
     }
@@ -334,11 +535,13 @@ public final class WelcomeClient {
         return false;
     }
 
-    /** El paso del tutorial que toca es este NPC: tiene que ver su guía (o confirmar que la salta). */
+    /**
+     * El paso del tutorial que toca es ver la guía de este NPC. Ya no lo es nunca: en el recorrido cada NPC se presenta
+     * con una tarjeta y su guía completa se ve, como siempre, con el botón de su diálogo (sin marcarlo ni pedir
+     * confirmación para salir).
+     */
     public static boolean guidePending(BteNpcType npc) {
-        if (!active || revealPending || !hasGuide(npc)) return false;
-        WelcomeHandler.Step step = WelcomeHandler.current(talked);
-        return step != null && step.npc == npc;
+        return false;
     }
 
     /** Nombre completo del NPC para los textos de su guía (p. ej. "Anna Warhammer"). */
@@ -351,6 +554,13 @@ public final class WelcomeClient {
         String[] guide = guideFor(npc);
         if (guide == null) return;
         guideForTutorial = guidePending(npc);
+        // Durante el tutorial, la versión corta; la completa se ve después desde el mismo botón
+        if (guideForTutorial) guide = tutorialGuideFor(npc);
+        // Si estaba la tarjeta de una parada del recorrido, vuelve a salir al acabar la guía
+        if (tourCardsStep != null) {
+            resumeTour = tourCardsStep;
+            tourCardsStep = null;
+        }
         guideNpc = npc;
         cardPrefix = null;
         announceAfterCards = false;
@@ -364,6 +574,7 @@ public final class WelcomeClient {
         guideNpc = null;
         guideForTutorial = false;
         if (npc != null && tutorial) completeGuideStep(npc);
+        resumeTourCards();
     }
 
     /** Corta la guía que se esté mostrando. */
@@ -373,6 +584,16 @@ public final class WelcomeClient {
         guideForTutorial = false;
         introTick = -1;
         cardPhase = 0;
+        resumeTourCards();
+    }
+
+    /** Vuelve a mostrar la tarjeta de la parada del recorrido que había antes de abrir la guía (sin teletransporte). */
+    private static void resumeTourCards() {
+        WelcomeHandler.Step step = resumeTour;
+        resumeTour = null;
+        if (step != null && active && !revealPending && WelcomeHandler.current(talked) == step) {
+            startTourStop(Minecraft.getInstance(), step, false);
+        }
     }
 
     /** Avisa al servidor de que el paso de este NPC está hecho (guía vista o saltada). */
@@ -406,7 +627,7 @@ public final class WelcomeClient {
                 Component.translatable("gui.bte_mobs.tutorial.skip.no"));
     }
 
-    /** Aviso del paso siguiente (toast y sus títulos); el haz y el "!" salen solos con el objetivo actual. */
+    /** Aviso del paso siguiente (toast y sus títulos); el "!" sale solo con el objetivo actual. */
     private static void announceNext(Minecraft mc) {
         announceNext(mc, true);
     }
@@ -473,6 +694,11 @@ public final class WelcomeClient {
     private static void announceNextStep(Minecraft mc) {
         WelcomeHandler.Step next = WelcomeHandler.current(talked);
         if (next == null) return;
+        if (WelcomeHandler.isTourStep(next)) {
+            // Recorrido: se le lleva al sitio y sale su tarjeta
+            startTourStop(mc, next, true);
+            return;
+        }
         if (next.npc != null) {
             addStepToast(next, QuestReadyToast.withFace(
                     Component.translatable(talked == 0 ? "toast.bte_mobs.welcome_first" : "toast.bte_mobs.welcome_next"),
@@ -483,7 +709,7 @@ public final class WelcomeClient {
                     Component.translatable("toast.bte_mobs.welcome_next"),
                     Component.translatable("toast.bte_mobs.welcome_next.obelisk"),
                     obeliskIcon()));
-            // Explicación breve en el centro de la pantalla (el haz sigue visible mientras sale)
+            // Explicación breve en el centro de la pantalla
             startCards(OBELISK_CARDS, 10, false);
         } else if (next == WelcomeHandler.Step.ENDER_EYES) {
             Component key = mc.options.keyInventory.getTranslatedKeyMessage();
@@ -504,7 +730,10 @@ public final class WelcomeClient {
                     Component.translatable("toast.bte_mobs.welcome_next"),
                     Component.translatable("toast.bte_mobs.welcome_next.waystone"),
                     item != null && item != Items.AIR ? new ItemStack(item) : new ItemStack(Items.LODESTONE)));
-            startCards(WAYSTONE_CARDS, 30, false);
+            // Cambiar el nombre ya no es un paso aparte: se explica justo después
+            CARD_ARGS.put("waystone_rename", new Object[]{mc.options.keyShift.getTranslatedKeyMessage(),
+                    mc.options.keyUse.getTranslatedKeyMessage()});
+            startCards(new String[]{WAYSTONE_CARDS[0], "waystone_rename"}, 30, false);
         } else if (next == WelcomeHandler.Step.WAYSTONE_RENAME) {
             Component sneak = mc.options.keyShift.getTranslatedKeyMessage();
             Component use = mc.options.keyUse.getTranslatedKeyMessage();
@@ -552,7 +781,7 @@ public final class WelcomeClient {
                     FORGOTTEN_REALM_ICON));
             startCards(new String[]{"home_zone_info", "home_return"}, 10, false);
         } else if (next == WelcomeHandler.Step.STORAGE_ROOM) {
-            // Primero tiene que ir a la sala (lo marcan el haz y el waypoint)
+            // Primero tiene que ir a la sala
             addStepToast(next, new QuestReadyToast(
                     Component.translatable("toast.bte_mobs.welcome_next"),
                     Component.translatable("toast.bte_mobs.welcome_next.storage_room"),
@@ -591,7 +820,7 @@ public final class WelcomeClient {
                     Component.translatable("toast.bte_mobs.welcome_next.altar"),
                     altar != null && altar != Items.AIR ? new ItemStack(altar) : new ItemStack(Items.ENCHANTING_TABLE)));
         } else if (next == WelcomeHandler.Step.ELEVATOR) {
-            // Dónde está el ascensor (lo marca el haz) y cómo se usa, con las teclas que tenga asignadas
+            // Cómo se usa el ascensor, con las teclas que tenga asignadas
             Component down = mc.options.keyShift.getTranslatedKeyMessage();
             Component up = mc.options.keyJump.getTranslatedKeyMessage();
             addStepToast(next, new QuestReadyToast(
@@ -626,8 +855,10 @@ public final class WelcomeClient {
                     Component.translatable("toast.bte_mobs.welcome_next.bte_portal"),
                     new ItemStack(Items.END_PORTAL_FRAME)));
         } else if (next == WelcomeHandler.Step.QUEST_LOG) {
+            // Hay que volver a abrir el inventario
+            Component key = mc.options.keyInventory.getTranslatedKeyMessage();
             addStepToast(next, new QuestReadyToast(
-                    Component.translatable("toast.bte_mobs.welcome_next"),
+                    Component.translatable("toast.bte_mobs.welcome_next.ender_eyes", key),
                     Component.translatable("toast.bte_mobs.welcome_next.quest_log"),
                     QuestLogButton.ICON));
         }
@@ -640,7 +871,6 @@ public final class WelcomeClient {
     private static String[] completionCards(int justDone) {
         if ((justDone & WelcomeHandler.Step.STORAGE_ROOM.bit()) != 0) return new String[]{"storage"};
         if ((justDone & WelcomeHandler.Step.BACKPACK_SKINS.bit()) != 0) return new String[]{"backpack_skins_info"};
-        if ((justDone & WelcomeHandler.Step.ALTAR.bit()) != 0) return new String[]{"altar", "altar_apples"};
         if ((justDone & WelcomeHandler.Step.PORTAL_ROOM.bit()) != 0) return new String[]{"portal_room", "bte_portal", "all_set"};
         if ((justDone & WelcomeHandler.Step.PORTAL_NOAH.bit()) != 0) return new String[]{"bte_portal", "all_set"};
         return null;
@@ -683,6 +913,10 @@ public final class WelcomeClient {
         introSequence = false;
         guideNpc = null;
         guideForTutorial = false;
+        tourCardsStep = null;
+        resumeTour = null;
+        homeWait = -1;
+        stepHint = null;
         mc.player.displayClientMessage(Component.empty(), true);
         mc.getToasts().addToast(new QuestReadyToast(
                 Component.translatable("toast.bte_mobs.welcome_skipped"),
@@ -757,6 +991,8 @@ public final class WelcomeClient {
     private static final String EE_MATRIX_SCREEN = "eu.asangarin.endereyesgui.client.screen.MatrixStorageScreen";
     private static final String EE_INSPECT_SCREEN = "eu.asangarin.endereyesgui.client.screen.EnderEyeInspectScreen";
     private static final String EE_SCREEN_PACKAGE = "eu.asangarin.endereyesgui.client.screen.";
+    /** drawEeMenuGuide: explicar las tres zonas del menú a la vez. */
+    private static final int EE_ALL_BLOCKS = -2;
     private static java.lang.reflect.Field inspectEyeField;
 
     /** Ojo o dimensión que muestra la pantalla de detalle de Ender Eyes GUI (o null si no es esa pantalla). */
@@ -786,29 +1022,6 @@ public final class WelcomeClient {
         return name.startsWith(EE_SCREEN_PACKAGE) && name.endsWith("RecipesScreen");
     }
 
-    /** Distancia (bloques) a la que va el haz detrás del NPC, visto desde la cámara. */
-    private static final double BEAM_BEHIND = 0.9D;
-
-    /** Color del haz de cada NPC (el mismo que en el mapa de quests). */
-    private static float[] beamColor(WelcomeHandler.Step step) {
-        return switch (step) {
-            case BLACKSMITH -> new float[]{1.0F, 0.55F, 0.2F};   // Anna: naranja de la forja
-            case EXPLORER -> new float[]{0.35F, 0.6F, 1.0F};     // Antonio: azul
-            case WARLOCK -> new float[]{1.0F, 0.1F, 0.1F};       // Noah: rojo (el morado apenas se veía con shaders)
-            case DRUID -> new float[]{0.4F, 1.0F, 0.45F};        // Oriana: verde
-            case OBELISK -> new float[]{0.5F, 1.0F, 0.3F};       // Obelisco: verde experiencia
-            case WAYSTONE, WAYSTONE_RENAME -> new float[]{0.9F, 0.5F, 1.0F}; // Waystone: rosa de sus runas
-            case STORAGE, STORAGE_ROOM -> new float[]{1.0F, 0.8F, 0.35F}; // Storage Room / Crafting Terminal: dorado
-            case FURNACE -> new float[]{1.0F, 0.45F, 0.15F};     // Jumbo Furnace: fuego
-            case DIM_STORAGE -> new float[]{0.55F, 0.35F, 1.0F}; // Dimensional Storage: violeta
-            case ALTAR -> new float[]{1.0F, 0.25F, 0.2F};        // Summoning Altar: rojo
-            case HOME_ZONE -> new float[]{0.85F, 0.3F, 1.0F};    // Teletransportador: morado de sus partículas
-            case ELEVATOR -> new float[]{0.4F, 0.95F, 0.9F};     // Ascensor: turquesa de sus luces
-            case PORTAL_NOAH -> new float[]{1.0F, 0.1F, 0.1F};   // Noah de la Portal Room: rojo, como Noah
-            default -> new float[]{1.0F, 1.0F, 1.0F};
-        };
-    }
-
     private static Component npcName(BteNpcType npc) {
         return Component.translatable("entity.bte_mobs." + npc.name().toLowerCase(java.util.Locale.ROOT));
     }
@@ -834,7 +1047,7 @@ public final class WelcomeClient {
         return introTick >= 0;
     }
 
-    /** "!" y haz de luz sobre este NPC: es el que toca. */
+    /** "!" sobre este NPC: es el que toca. */
     public static boolean pending(BteNpcType type) {
         WelcomeHandler.Step step = currentTarget();
         return type != null && step != null && step.npc == type;
@@ -847,7 +1060,7 @@ public final class WelcomeClient {
 
     /** ¿Se muestra el objetivo en el panel de seguimiento? */
     public static boolean objectiveVisible() {
-        // El tutorial ya no se muestra como misión seguida a la izquierda (lo guían el aviso de arriba, el haz y el "!")
+        // El tutorial ya no se muestra como misión seguida a la izquierda (lo guían el aviso de arriba y el "!")
         return false;
     }
 
@@ -859,119 +1072,7 @@ public final class WelcomeClient {
         return (talked & step.bit()) != 0;
     }
 
-    /** Obelisco de Experiencia más cercano a Noah (se busca cada 2 s mientras toque ese paso). */
-    private static BlockPos obeliskPos = null;
-    private static long obeliskSearchTime = -1000L;
-    private static final int OBELISK_SEARCH_RADIUS = 12;
-
-    private static BlockPos findObelisk(ClientLevel level, long gameTime) {
-        if (obeliskPos != null) {
-            if (isObelisk(level, obeliskPos)) return obeliskPos;
-            obeliskPos = null;
-        }
-        if (gameTime - obeliskSearchTime < 40) return null;
-        obeliskSearchTime = gameTime;
-        // Centro de búsqueda: Noah si está cargado, si no el jugador
-        BlockPos center = null;
-        for (Entity entity : level.entitiesForRendering()) {
-            if (entity instanceof BteAbstractEntity npc && npc.getNpcType() == BteNpcType.WARLOCK) {
-                center = npc.blockPosition();
-                break;
-            }
-        }
-        if (center == null) {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc.player == null) return null;
-            center = mc.player.blockPosition();
-        }
-        BlockPos best = null;
-        double bestDist = Double.MAX_VALUE;
-        int r = OBELISK_SEARCH_RADIUS;
-        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-r, -6, -r), center.offset(r, 6, r))) {
-            if (!isObelisk(level, pos)) continue;
-            double d = pos.distSqr(center);
-            if (d < bestDist) {
-                bestDist = d;
-                best = pos.immutable();
-            }
-        }
-        obeliskPos = best;
-        return best;
-    }
-
-    /** Waystone del Lobby: la más cercana al punto de llegada del teletransporte (0 116 0), entre las cargadas. */
-    private static BlockPos waystonePos = null;
-    private static long waystoneSearchTime = -1000L;
     private static final ResourceLocation LOBBY_ID = new ResourceLocation("ender_journey", "the_forgotten_realm");
-
-    private static BlockPos findWaystone(ClientLevel level, long gameTime) {
-        if (!level.dimension().location().equals(LOBBY_ID)) return null;
-        if (waystonePos != null) {
-            if (isWaystone(level, waystonePos)) return waystonePos;
-            waystonePos = null;
-        }
-        if (gameTime - waystoneSearchTime < 40) return null;
-        waystoneSearchTime = gameTime;
-        // Se miran las block entities de los chunks cargados alrededor del punto de llegada (barato)
-        BlockPos arrival = new BlockPos(0, 116, 0);
-        BlockPos best = null;
-        double bestDist = Double.MAX_VALUE;
-        int r = 4;
-        for (int cx = -r; cx <= r; cx++) {
-            for (int cz = -r; cz <= r; cz++) {
-                net.minecraft.world.level.chunk.LevelChunk chunk = level.getChunkSource().getChunk(cx, cz, false);
-                if (chunk == null) continue;
-                for (BlockPos pos : chunk.getBlockEntities().keySet()) {
-                    if (!isWaystone(level, pos)) continue;
-                    // Bloque de abajo (la waystone ocupa dos)
-                    BlockPos base = isWaystone(level, pos.below()) ? pos.below() : pos;
-                    double d = base.distSqr(arrival);
-                    if (d < bestDist) {
-                        bestDist = d;
-                        best = base.immutable();
-                    }
-                }
-            }
-        }
-        waystonePos = best;
-        return best;
-    }
-
-    /** Crafting Terminal de la Storage Room: el más cercano al jugador entre los chunks cargados a su alrededor. */
-    private static BlockPos terminalPos = null;
-    private static long terminalSearchTime = -1000L;
-
-    private static BlockPos findTerminal(ClientLevel level, long gameTime) {
-        if (!level.dimension().location().equals(LOBBY_ID)) return null;
-        if (terminalPos != null) {
-            if (isBlock(level, terminalPos, WelcomeHandler.CRAFTING_TERMINAL_ID)) return terminalPos;
-            terminalPos = null;
-        }
-        if (gameTime - terminalSearchTime < 40) return null;
-        terminalSearchTime = gameTime;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null) return null;
-        BlockPos center = mc.player.blockPosition();
-        int pcx = center.getX() >> 4, pcz = center.getZ() >> 4, r = 5;
-        BlockPos best = null;
-        double bestDist = Double.MAX_VALUE;
-        for (int cx = pcx - r; cx <= pcx + r; cx++) {
-            for (int cz = pcz - r; cz <= pcz + r; cz++) {
-                net.minecraft.world.level.chunk.LevelChunk chunk = level.getChunkSource().getChunk(cx, cz, false);
-                if (chunk == null) continue;
-                for (BlockPos pos : chunk.getBlockEntities().keySet()) {
-                    if (!isBlock(level, pos, WelcomeHandler.CRAFTING_TERMINAL_ID)) continue;
-                    double d = pos.distSqr(center);
-                    if (d < bestDist) {
-                        bestDist = d;
-                        best = pos.immutable();
-                    }
-                }
-            }
-        }
-        terminalPos = best;
-        return best;
-    }
 
     /** Block entity más cercana al jugador con ese id de bloque (chunks cargados a su alrededor), cacheada. */
     private static final java.util.Map<ResourceLocation, BlockPos> NEAREST_CACHE = new java.util.HashMap<>();
@@ -1012,113 +1113,6 @@ public final class WelcomeClient {
         return best;
     }
 
-    /** Ascensor más cercano al jugador: centro de la plataforma (todos los bloques de ascensor juntos) y su cara de arriba. */
-    private static Vec3 elevatorPos = null;
-    private static long elevatorSearchTime = -1000L;
-
-    private static Vec3 findElevator(ClientLevel level, long gameTime) {
-        if (gameTime - elevatorSearchTime < 40) return elevatorPos;
-        elevatorSearchTime = gameTime;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null) return null;
-        // En la planta de arriba se busca en la sala del ascensor (para que el haz se vea desde lejos); si no, junto al jugador
-        BlockPos center = mc.player.getY() >= 100 ? WelcomeHandler.ELEVATOR_TOP : mc.player.blockPosition();
-        BlockPos nearest = null;
-        double bestDist = Double.MAX_VALUE;
-        int r = 16;
-        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-r, -6, -r), center.offset(r, 6, r))) {
-            if (!WelcomeHandler.isElevator(blockId(level, pos))) continue;
-            double d = pos.distSqr(center);
-            if (d < bestDist) {
-                bestDist = d;
-                nearest = pos.immutable();
-            }
-        }
-        if (nearest == null) {
-            elevatorPos = null;
-            return null;
-        }
-        // Toda la plataforma (bloques de ascensor a la misma altura y pegados): el haz va en su centro
-        double sx = 0, sz = 0;
-        int n = 0;
-        for (BlockPos pos : BlockPos.betweenClosed(nearest.offset(-3, 0, -3), nearest.offset(3, 0, 3))) {
-            if (!WelcomeHandler.isElevator(blockId(level, pos))) continue;
-            sx += pos.getX() + 0.5D;
-            sz += pos.getZ() + 0.5D;
-            n++;
-        }
-        elevatorPos = new Vec3(sx / n, nearest.getY() + 1, sz / n);
-        return elevatorPos;
-    }
-
-    /** Jumbo Furnace más cercano al jugador: centro (x, z) del multibloque y su base (y). */
-    private static Vec3 furnacePos = null;
-    private static long furnaceSearchTime = -1000L;
-
-    private static Vec3 findFurnace(ClientLevel level, long gameTime) {
-        if (furnacePos != null && gameTime - furnaceSearchTime < 100) return furnacePos;
-        if (gameTime - furnaceSearchTime < 40) return furnacePos;
-        furnaceSearchTime = gameTime;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null) return null;
-        BlockPos center = mc.player.blockPosition();
-        // Bloque del horno más cercano y, a partir de él, todos los del multibloque (a 2 bloques como mucho)
-        BlockPos nearest = null;
-        double bestDist = Double.MAX_VALUE;
-        int r = 10;
-        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-r, -4, -r), center.offset(r, 4, r))) {
-            if (!WelcomeHandler.isJumboFurnace(ForgeRegistries.BLOCKS.getKey(level.getBlockState(pos).getBlock()))) continue;
-            double d = pos.distSqr(center);
-            if (d < bestDist) {
-                bestDist = d;
-                nearest = pos.immutable();
-            }
-        }
-        if (nearest == null) {
-            furnacePos = null;
-            return null;
-        }
-        double sx = 0, sz = 0;
-        int n = 0, minY = Integer.MAX_VALUE;
-        for (BlockPos pos : BlockPos.betweenClosed(nearest.offset(-2, -2, -2), nearest.offset(2, 2, 2))) {
-            if (!WelcomeHandler.isJumboFurnace(ForgeRegistries.BLOCKS.getKey(level.getBlockState(pos).getBlock()))) continue;
-            sx += pos.getX() + 0.5D;
-            sz += pos.getZ() + 0.5D;
-            minY = Math.min(minY, pos.getY());
-            n++;
-        }
-        double cx = sx / n, cz = sz / n;
-        // Cara de delante: el lado con más espacio libre delante (3 de ancho x 3 de fondo x 2 de alto), así los lados
-        // pegados a pilares o paredes pierden frente a la sala; si empatan, el más cercano al jugador.
-        // El haz va un bloque por delante de esa cara, centrado.
-        Vec3 front = new Vec3(cx, minY, cz);
-        int bestFree = -1;
-        double bestPlayer = Double.MAX_VALUE;
-        for (net.minecraft.core.Direction dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
-            int free = 0;
-            for (int depth = 2; depth <= 4; depth++) {
-                for (int side = -1; side <= 1; side++) {
-                    for (int dy = 0; dy <= 1; dy++) {
-                        BlockPos out = new BlockPos(
-                                Mth.floor(cx + dir.getStepX() * depth + dir.getStepZ() * side),
-                                minY + dy,
-                                Mth.floor(cz + dir.getStepZ() * depth + dir.getStepX() * side));
-                        if (level.getBlockState(out).getCollisionShape(level, out).isEmpty()) free++;
-                    }
-                }
-            }
-            Vec3 candidate = new Vec3(cx + dir.getStepX() * 2.0D, minY, cz + dir.getStepZ() * 2.0D);
-            double toPlayer = candidate.distanceToSqr(mc.player.position());
-            if (free > bestFree || (free == bestFree && toPlayer < bestPlayer)) {
-                bestFree = free;
-                bestPlayer = toPlayer;
-                front = candidate;
-            }
-        }
-        furnacePos = front;
-        return furnacePos;
-    }
-
     private static ResourceLocation blockId(ClientLevel level, BlockPos pos) {
         return ForgeRegistries.BLOCKS.getKey(level.getBlockState(pos).getBlock());
     }
@@ -1127,22 +1121,6 @@ public final class WelcomeClient {
     private static final ResourceLocation ALTAR_KEY = new ResourceLocation("summoningrituals", "altar");
     /** Distancia al altar a la que se considera que ha entrado en su sala. */
     private static final double ALTAR_ROOM_RADIUS_SQR = 6.0D * 6.0D;
-    /** Distancia al Crafting Terminal a la que se considera que ha entrado en la Storage Room. */
-    private static final double STORAGE_ROOM_RADIUS_SQR = 8.0D * 8.0D;
-    private static boolean altarSent = false;
-
-    private static boolean isBlock(ClientLevel level, BlockPos pos, ResourceLocation id) {
-        return id.equals(ForgeRegistries.BLOCKS.getKey(level.getBlockState(pos).getBlock()));
-    }
-
-    private static boolean isWaystone(ClientLevel level, BlockPos pos) {
-        ResourceLocation id = ForgeRegistries.BLOCKS.getKey(level.getBlockState(pos).getBlock());
-        return id != null && id.getNamespace().equals("waystones") && id.getPath().endsWith("waystone");
-    }
-
-    private static boolean isObelisk(ClientLevel level, BlockPos pos) {
-        return WelcomeHandler.OBELISK_ID.equals(ForgeRegistries.BLOCKS.getKey(level.getBlockState(pos).getBlock()));
-    }
 
     // ------------------------------------------------------------------ Eventos (bus de Forge)
 
@@ -1155,9 +1133,9 @@ public final class WelcomeClient {
             if (event.phase != TickEvent.Phase.END) return;
             Minecraft mc = Minecraft.getInstance();
             tickReveal(mc);
-            tickAltar(mc);
             tickSkip(mc);
-            tickWaypoint(mc);
+            tickHints(mc);
+            tickHomeWait(mc);
             if (introTick < 0) return;
             // Se espera a que el mundo esté cargado y no haya pantallas abiertas (carga, menú de pausa...)
             if (mc.player == null || mc.level == null || mc.screen != null || mc.isPaused()) {
@@ -1186,7 +1164,7 @@ public final class WelcomeClient {
                         cardIndex++;
                         if (cardIndex >= cards.length) {
                             introTick = -1;
-                            // Tras los títulos de entrada aparecen el haz y el "!" sobre el primer NPC
+                            // Tras los títulos de entrada sale el primer paso
                             if (introSequence) {
                                 introSequence = false;
                                 BteMobsMod.sendToServer(new fr.shoqapik.btemobs.packets.WelcomeIntroSeenPacket());
@@ -1196,6 +1174,11 @@ public final class WelcomeClient {
                             if (guideNpc != null) {
                                 // Fin de la guía de un NPC (botón de su diálogo)
                                 finishGuide();
+                            } else if (tourCardsStep != null) {
+                                // Fin de la tarjeta de una parada del recorrido
+                                WelcomeHandler.Step step = tourCardsStep;
+                                tourCardsStep = null;
+                                onTourCardsDone(step);
                             } else if (announceAfterCards) {
                                 // Fin de la guía del NPC: ahora sí se le manda al siguiente
                                 announceAfterCards = false;
@@ -1263,117 +1246,6 @@ public final class WelcomeClient {
             }
         }
 
-        /** Haz de luz tipo faro que sale de debajo del NPC con el que toca hablar (visible desde lejos). */
-        @SubscribeEvent
-        public static void onRenderWelcomeBeam(RenderLevelStageEvent event) {
-            if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) return;
-            WelcomeHandler.Step target = currentTarget();
-            if (target == null) return;
-            Minecraft mc = Minecraft.getInstance();
-            ClientLevel level = mc.level;
-            if (level == null) return;
-            Vec3 cam = event.getCamera().getPosition();
-            float partialTick = event.getPartialTick();
-            PoseStack pose = event.getPoseStack();
-            MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
-            boolean drawn = false;
-            if (target.npc != null) {
-                for (Entity entity : level.entitiesForRendering()) {
-                    if (!(entity instanceof BteAbstractEntity npc) || npc.getNpcType() != target.npc || npc.isInvisible()) continue;
-                    double x = Mth.lerp(partialTick, npc.xOld, npc.getX());
-                    double y = Mth.lerp(partialTick, npc.yOld, npc.getY());
-                    double z = Mth.lerp(partialTick, npc.zOld, npc.getZ());
-                    drawBeam(level, pose, buffers, cam, partialTick, x, y, z, beamColor(target));
-                    drawn = true;
-                }
-                // Aún no está cargado aquí (lejos): el haz va donde dice el servidor que está
-                Vec3 remote = drawn ? null : remoteNpcPos(level, target.npc);
-                if (remote != null) {
-                    drawBeam(level, pose, buffers, cam, partialTick, remote.x, remote.y, remote.z, beamColor(target));
-                    drawn = true;
-                }
-            } else if (target == WelcomeHandler.Step.WAYSTONE || target == WelcomeHandler.Step.WAYSTONE_RENAME) {
-                BlockPos pos = findWaystone(level, level.getGameTime());
-                if (pos != null) {
-                    drawBeam(level, pose, buffers, cam, partialTick, pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D, beamColor(target));
-                    drawn = true;
-                }
-            } else if (target == WelcomeHandler.Step.STORAGE || target == WelcomeHandler.Step.STORAGE_ROOM) {
-                BlockPos pos = findTerminal(level, level.getGameTime());
-                if (pos != null) {
-                    drawBeam(level, pose, buffers, cam, partialTick, pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D, beamColor(target));
-                    drawn = true;
-                }
-            } else if (target == WelcomeHandler.Step.ELEVATOR) {
-                // En medio del bloque central del ascensor (el amarillo), saliendo de su cara de arriba
-                Vec3 pos = level.dimension().location().equals(LOBBY_ID) ? findElevator(level, level.getGameTime()) : null;
-                if (pos != null) {
-                    drawBeam(level, pose, buffers, cam, partialTick, pos.x, pos.y, pos.z, beamColor(target), 0.0D);
-                    drawn = true;
-                }
-            } else if (target == WelcomeHandler.Step.HOME_ZONE) {
-                // Teletransportador a la Home Zone: el más cercano al jugador (está junto a la waystone del Lobby)
-                BlockPos pos = level.dimension().location().equals(LOBBY_ID)
-                        ? findNearestBlockEntity(level, level.getGameTime(), WelcomeHandler.HOME_TELEPORTER_ID) : null;
-                if (pos != null) {
-                    drawBeam(level, pose, buffers, cam, partialTick, pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D, beamColor(target));
-                    drawn = true;
-                }
-            } else if (target == WelcomeHandler.Step.ALTAR) {
-                BlockPos pos = findNearestBlockEntity(level, level.getGameTime(), ALTAR_KEY, WelcomeHandler::isAltar);
-                if (pos != null) {
-                    drawBeam(level, pose, buffers, cam, partialTick, pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D, beamColor(target));
-                    drawn = true;
-                }
-            } else if (target == WelcomeHandler.Step.DIM_STORAGE) {
-                BlockPos pos = findNearestBlockEntity(level, level.getGameTime(), WelcomeHandler.DIM_STORAGE_ID);
-                if (pos != null) {
-                    drawBeam(level, pose, buffers, cam, partialTick, pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D, beamColor(target));
-                    drawn = true;
-                }
-            } else if (target == WelcomeHandler.Step.FURNACE) {
-                Vec3 pos = findFurnace(level, level.getGameTime());
-                if (pos != null) {
-                    // Delante del horno (está metido entre bloques: detrás no se vería)
-                    drawBeam(level, pose, buffers, cam, partialTick, pos.x, pos.y, pos.z, beamColor(target), 0.0D);
-                    drawn = true;
-                }
-            } else if (target == WelcomeHandler.Step.OBELISK) {
-                BlockPos pos = findObelisk(level, level.getGameTime());
-                if (pos != null) {
-                    drawBeam(level, pose, buffers, cam, partialTick, pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D, beamColor(target));
-                    drawn = true;
-                }
-            }
-            if (drawn) buffers.endBatch();
-        }
-
-        private static void drawBeam(ClientLevel level, PoseStack pose, MultiBufferSource buffers, Vec3 cam, float partialTick,
-                                     double x, double y, double z, float[] color) {
-            drawBeam(level, pose, buffers, cam, partialTick, x, y, z, color, BEAM_BEHIND);
-        }
-
-        /** behind: bloques que se desplaza el haz detrás de lo marcado (visto desde la cámara); 0 = justo en el sitio. */
-        private static void drawBeam(ClientLevel level, PoseStack pose, MultiBufferSource buffers, Vec3 cam, float partialTick,
-                                     double x, double y, double z, float[] color, double behind) {
-            beamTarget = new Vec3(x, y, z);
-            beamTargetTime = level.getGameTime();
-            // El haz va justo detrás de lo marcado, visto desde la cámara, para que nunca lo tape
-            double dx = x - cam.x, dz = z - cam.z;
-            double len = Math.sqrt(dx * dx + dz * dz);
-            if (behind != 0.0D && len > 1.0E-3D) {
-                x += dx / len * behind;
-                z += dz / len * behind;
-            }
-            int height = Math.max(1, level.getMaxBuildHeight() - Mth.floor(y));
-            pose.pushPose();
-            // renderBeaconBeam centra el haz en (0.5, 0.5) del bloque: se compensa
-            pose.translate(x - cam.x - 0.5D, y - cam.y, z - cam.z - 0.5D);
-            BeaconRenderer.renderBeaconBeam(pose, buffers, BeaconRenderer.BEAM_LOCATION, partialTick, 1.0F,
-                    level.getGameTime(), 0, height, color, 0.2F, 0.25F);
-            pose.popPose();
-        }
-
         /** Abrir con su botón el menú de Ojos de Ender o el libro de quests (pasos que solo ve el cliente). */
         @SubscribeEvent
         public static void onWelcomeScreenOpening(ScreenEvent.Opening event) {
@@ -1396,6 +1268,10 @@ public final class WelcomeClient {
                     });
                 }
                 return;
+            }
+            if (event.getNewScreen() != null && BACKPACK_SCREEN.equals(event.getNewScreen().getClass().getName())
+                    && hintPending(WelcomeHandler.Step.BACKPACK_SKINS)) {
+                hintQueued = WelcomeHandler.Step.BACKPACK_SKINS;
             }
             WelcomeHandler.Step target = currentTarget();
             if (target == null || !WelcomeHandler.isClientStep(target) || revealPending) return;
@@ -1446,6 +1322,12 @@ public final class WelcomeClient {
             int w = screen.width, h = screen.height;
             boolean recipesDone = EE_RECIPES_SEEN.size() >= EE_RECIPE_MENUS.length
                     && (target == WelcomeHandler.Step.EE_RECIPES || target == WelcomeHandler.Step.QUEST_LOG);
+            if (target == WelcomeHandler.Step.ENDER_EYES && name.startsWith(EE_SCREEN_PACKAGE)) {
+                // Paso del menú de Ojos de Ender: puede mirar lo que quiera; cada pantalla explica lo que muestra y Esc
+                // (desde el menú principal) sigue con el tutorial
+                drawEnderEyesTour(event.getPoseStack(), screen);
+                return;
+            }
             if (ENDER_EYES_SCREEN.equals(name) && recipesDone) {
                 // Ya ha visto los 4 menús de recetas: solo queda cerrar el menú
                 banner = "ee_done";
@@ -1757,6 +1639,7 @@ public final class WelcomeClient {
          * La acción que toca va en su bloque. Ninguno tapa botones.
          */
         private static void drawEeMenuGuide(PoseStack pose, Screen screen, int actionBlock, String action) {
+            boolean all = actionBlock == EE_ALL_BLOCKS;
             int w = screen.width, h = screen.height;
             int dimRowY = h / 2 + 13 * -8 - 13;
             int[] dims = null, eyes = null, recipes = null; // minX, minY, maxX, maxY
@@ -1777,10 +1660,12 @@ public final class WelcomeClient {
             if (leftLimit == Integer.MAX_VALUE) leftLimit = w / 2 - 130;
             String[] keys = {"ee_dims", "ee_eyes", "ee_recipes_row"};
             int[][] groups = {dims, eyes, recipes};
+            // Con todas las zonas a la vez, cada panel empieza debajo del anterior (no se tapan)
+            int lastBottom = 0;
             for (int i = 0; i < 3; i++) {
                 int[] g = groups[i];
-                // Solo se explica la fila del paso actual (Ojos de Ender, y después las recetas)
-                if (g == null || i != actionBlock) continue;
+                // Solo se explica la fila del paso actual (Ojos de Ender, y después las recetas), o todas
+                if (g == null || (!all && i != actionBlock)) continue;
                 boolean right = false;
                 int left = right ? g[2] + 16 : 6;
                 int room = right ? w - 6 - left : leftLimit - 16 - left;
@@ -1794,9 +1679,14 @@ public final class WelcomeClient {
                             ? Component.translatable("gui.bte_mobs.welcome.banner.action.ee_recipes_progress", EE_RECIPES_SEEN.size(), EE_RECIPE_MENUS.length)
                             : Component.translatable("gui.bte_mobs.welcome.banner.action." + action)) : null;
                 int ph = (int) ((panelHeight(width, text, todo) + 4) * scale);
-                // Los Ojos de Ender: junto a la primera fila (la del ojo resaltado)
-                int centerY = i == 1 ? g[1] + eyeH / 2 : (g[1] + g[3]) / 2;
+                // Los Ojos de Ender: junto a la primera fila (la del ojo resaltado), o en medio de todos ellos
+                int centerY = i == 1 && !all ? g[1] + eyeH / 2 : (g[1] + g[3]) / 2;
                 int top = Mth.clamp(centerY - ph / 2, 6, Math.max(6, h - ph - 6));
+                if (all) {
+                    top = Math.max(top, lastBottom + 4);
+                    centerY = Mth.clamp(centerY, top + 4, top + ph - 4);
+                    lastBottom = top + ph;
+                }
                 int x = right ? w - 6 - (int) ((width + 4) * scale) : left + (int) (4 * scale);
                 drawPanel(pose, x, top + (int) (4 * scale), width, scale, title, text, todo, right ? -1 : 1, centerY);
             }
@@ -1851,6 +1741,10 @@ public final class WelcomeClient {
             boolean teleportStep = target == WelcomeHandler.Step.TELEPORT || target == WelcomeHandler.Step.HOME_RETURN;
             if (!WelcomeHandler.isClientStep(target) && !teleportStep) return;
             if (!(event.getScreen() instanceof InventoryScreen screen)) return;
+            // Menú de Ojos de Ender: para qué sirve cada botón de la izquierda (sin tener que abrirlos); Quests: el suyo
+            if (target == WelcomeHandler.Step.ENDER_EYES || target == WelcomeHandler.Step.QUEST_LOG) {
+                drawInventoryLabels(event.getPoseStack(), screen, target == WelcomeHandler.Step.ENDER_EYES);
+            }
             Object tomeButton = teleportStep ? forgottenTomeButton() : null;
             if (target == WelcomeHandler.Step.DIM_STORAGE_BUTTON) {
                 // El botón del Dimensional Storage lo dibuja su mod encima del inventario (no es un widget)
@@ -1876,6 +1770,119 @@ public final class WelcomeClient {
                 if (hitsTooltip(screen, event.getMouseX(), event.getMouseY(), widget.x, widget.y, widget.getWidth(), widget.getHeight())) break;
                 highlight(event.getPoseStack(), event.getPartialTick(), widget.x, widget.y, widget.getWidth(), widget.getHeight());
                 break;
+            }
+        }
+
+        /**
+         * Etiquetas junto a los botones de la izquierda del inventario (Ojos de Ender, Quests, mochila, Dimensional
+         * Storage y teletransporte): nombre y para qué sirve. all = false: solo la del botón de Quests.
+         */
+        private static void drawInventoryLabels(PoseStack pose, InventoryScreen screen, boolean all) {
+            Object tome = forgottenTomeButton();
+            for (GuiEventListener child : screen.children()) {
+                if (!(child instanceof AbstractWidget widget) || !widget.visible) continue;
+                String name = widget.getClass().getName();
+                String key = name.equals(ENDER_EYES_BUTTON) ? "ender_eyes"
+                        : name.startsWith(QuestLogButton.class.getName()) ? "quests"
+                        : name.startsWith(BACKPACK_BUTTON) ? "backpack"
+                        : tome != null && widget == tome ? "teleport" : null;
+                if (key == null || (!all && !key.equals("quests"))) continue;
+                drawButtonLabel(pose, screen, key, widget.x, widget.y, widget.getWidth(), widget.getHeight());
+            }
+            // El botón del Dimensional Storage lo dibuja su mod (no es un widget): en su sitio de siempre
+            if (all && net.minecraftforge.fml.ModList.get().isLoaded("occbutton")) {
+                drawButtonLabel(pose, screen, "dim_storage", screen.getGuiLeft() + DIM_STORAGE_BTN_X,
+                        screen.getGuiTop() + DIM_STORAGE_BTN_Y, DIM_STORAGE_BTN_SIZE, DIM_STORAGE_BTN_SIZE);
+            }
+        }
+
+        /**
+         * Etiqueta de un botón: a su izquierda (deja sitio para la flecha del marco dorado), o a su derecha si a la
+         * izquierda no cabe. Nombre en dorado y para qué sirve, en dos líneas como mucho.
+         */
+        private static void drawButtonLabel(PoseStack pose, Screen screen, String key, int bx, int by, int bw, int bh) {
+            Font font = Minecraft.getInstance().font;
+            Component text = Component.translatable("gui.bte_mobs.welcome.inv." + key + ".name")
+                    .withStyle(net.minecraft.ChatFormatting.GOLD)
+                    .append(Component.literal(" "))
+                    .append(Component.translatable("gui.bte_mobs.welcome.inv." + key + ".text")
+                            .withStyle(net.minecraft.ChatFormatting.WHITE));
+            int roomLeft = bx - 16 - 4, roomRight = screen.width - (bx + bw + 6) - 4;
+            boolean left = roomLeft >= 50 || roomLeft >= roomRight;
+            int room = left ? roomLeft : roomRight;
+            if (room < 30) return;
+            // El tamaño más grande con el que el texto quepa en dos líneas (si ni así cabe, el más pequeño y todas
+            // las líneas que hagan falta: nunca se corta el texto)
+            float scale = 0.5F;
+            List<FormattedCharSequence> lines = null;
+            for (float s : new float[]{1.0F, 0.75F, 0.5F}) {
+                if (s > 0.5F && room < (s == 1.0F ? 120 : 80)) continue;
+                scale = s;
+                lines = font.split(text, (int) (Math.min(room, 160) / s) - 6);
+                if (lines.size() <= 2) break;
+            }
+            int textW = 0;
+            for (FormattedCharSequence line : lines) textW = Math.max(textW, font.width(line));
+            int h = lines.size() * 10 - 1;
+            float pw = (textW + 6) * scale, ph = (h + 6) * scale;
+            float x = left ? bx - 16 - pw : bx + bw + 6;
+            float y = by + bh / 2.0F - ph / 2.0F;
+            pose.pushPose();
+            pose.translate(x, y, 450);
+            pose.scale(scale, scale, 1.0F);
+            GuiComponent.fill(pose, 0, 0, textW + 6, h + 6, 0xD0100010);
+            GuiComponent.fill(pose, left ? textW + 5 : 0, 0, left ? textW + 6 : 1, h + 6, 0xFFFFD700);
+            int ty = 3;
+            for (FormattedCharSequence line : lines) {
+                font.drawShadow(pose, line, 3, ty, 0xFFFFFF);
+                ty += 10;
+            }
+            pose.popPose();
+        }
+
+        /** Texto que late, centrado en horizontal, en el hueco libre de abajo (o de arriba) de la pantalla. */
+        private static void drawEscHint(PoseStack pose, Screen screen, Component text) {
+            Minecraft mc = Minecraft.getInstance();
+            Font font = mc.font;
+            int top = screen.height, bottom = 0;
+            for (GuiEventListener child : screen.children()) {
+                if (!(child instanceof AbstractWidget wd) || !wd.visible) continue;
+                top = Math.min(top, wd.y);
+                bottom = Math.max(bottom, wd.y + wd.getHeight());
+            }
+            int w = font.width(text), h = 9;
+            int y;
+            if (screen.height - bottom >= h + 6) y = bottom + (screen.height - bottom - h) / 2;
+            else if (top >= h + 6) y = (top - h) / 2;
+            else y = screen.height - h - 3;
+            float time = (mc.level != null ? mc.level.getGameTime() : 0) + mc.getFrameTime();
+            int alpha = (int) (170 + 85 * (0.5F + 0.5F * Mth.sin(time * 0.2F)));
+            int x = (screen.width - w) / 2;
+            pose.pushPose();
+            pose.translate(0, 0, 500);
+            GuiComponent.fill(pose, x - 4, y - 3, x + w + 4, y + h + 2, 0xD0100010);
+            font.drawShadow(pose, text, x, y, (alpha << 24) | 0xFFD700);
+            pose.popPose();
+        }
+
+        /**
+         * Paso del menú de Ojos de Ender: en el menú, una explicación junto a cada zona de botones (dimensiones, Ojos de
+         * Ender y recetas) y "Esc para continuar"; en cada pantalla que abra desde él, lo que muestra.
+         */
+        private static void drawEnderEyesTour(PoseStack pose, Screen screen) {
+            String name = screen.getClass().getName();
+            if (ENDER_EYES_SCREEN.equals(name)) {
+                drawEeMenuGuide(pose, screen, EE_ALL_BLOCKS, null);
+                drawEscHint(pose, screen, Component.translatable("gui.bte_mobs.welcome.banner.ee_esc"));
+            } else if (EE_INSPECT_SCREEN.equals(name)) {
+                Object eye = inspectedEyeObject(screen);
+                boolean isEye = eye != null && eye.getClass().getSimpleName().equals("EnderEye");
+                drawBanner(pose, screen, isEye ? "ee_eye_info" : "ee_dimension_info", "ee_back", false, 220);
+            } else if (EE_MATRIX_SCREEN.equals(name)) {
+                drawInLeftGap(pose, screen, Math.min(300, screen.width - 32), "matrix_info", "ee_back");
+            } else if (isEeRecipesScreen(screen)) {
+                String key = eeRecipesBanner(screen);
+                drawInRecipePanel(pose, screen, key != null ? key : "ee_recipes_info", "ee_back");
             }
         }
 
@@ -1910,18 +1917,15 @@ public final class WelcomeClient {
             doneAfterCards = false;
             guideNpc = null;
             guideForTutorial = false;
-            NPC_DIM.clear();
-            NPC_POS.clear();
-            obeliskPos = null;
-            waystonePos = null;
-            terminalPos = null;
-            furnacePos = null;
+            tourCardsStep = null;
+            resumeTour = null;
+            homeWait = -1;
             NEAREST_CACHE.clear();
             EE_RECIPES_SEEN.clear();
+            hintsSeen = -1;
+            hintQueued = null;
             stepHint = null;
             Minecraft.getInstance().getToasts().clear();
-            XaeroWaypoints.clear();
-            beamTarget = null;
         }
     }
 
@@ -1970,7 +1974,8 @@ public final class WelcomeClient {
         RenderSystem.defaultBlendFunc();
 
         // ---- Medidas (en coordenadas "virtuales"; luego todo se escala si no cabe por encima de la barra de vida)
-        int[] image = CARD_IMAGES.get(cards[card]);
+        String imageKey = cardImage(cards[card]);
+        int[] image = CARD_IMAGES.get(imageKey);
         // Columna central: los lados quedan libres (minimapa, efectos, avisos de la esquina...)
         int colW = Math.min(screenWidth - 40, Math.max(200, (int) (screenWidth * 0.6F)));
         float titleScale = Math.min(image != null ? 2.0F : 3.0F, colW / (float) Math.max(1, font.width(title)));
@@ -2023,7 +2028,7 @@ public final class WelcomeClient {
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
             RenderSystem.setShader(net.minecraft.client.renderer.GameRenderer::getPositionTexShader);
-            RenderSystem.setShaderTexture(0, new ResourceLocation(BteMobsMod.MODID, "textures/gui/guide/" + cards[card] + ".png"));
+            RenderSystem.setShaderTexture(0, new ResourceLocation(BteMobsMod.MODID, "textures/gui/guide/" + imageKey + ".png"));
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, alpha);
             GuiComponent.blit(poseStack, left, top, dw, dh, 0, 0, image[0], image[1], image[0], image[1]);
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
